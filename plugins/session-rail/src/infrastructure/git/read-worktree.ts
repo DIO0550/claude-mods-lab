@@ -120,6 +120,18 @@ function succeeded(result: GitOutput): boolean {
   return result.exitCode === 0 && !result.isStdoutTruncated
 }
 
+export async function readUntrackedFiles(run: RunGit, cwd: string, folders: readonly string[]): Promise<readonly string[] | null> {
+  if (folders.length === 0) {
+    return []
+  }
+  try {
+    const result = await run(["--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", ...folders], cwd)
+    return succeeded(result) ? nulRecords(result.stdout) : null
+  } catch {
+    return null
+  }
+}
+
 async function readDiffTotals(run: RunGit, cwd: string, status: Status): Promise<DiffTotals | null> {
   if (status.tracked === 0 || status.oid === null) {
     return null

@@ -1,5 +1,5 @@
 import { SessionScope } from "../../domain/session-summary.ts"
-import { WorktreePath, type FileChanges, type FilePreview, type WorktreeEntry } from "../../domain/worktree-files/worktree-files.ts"
+import { FileChanges, WorktreePath, type FilePreview, type WorktreeEntry } from "../../domain/worktree-files/worktree-files.ts"
 import { readScope, type SummarySources } from "../read-rail-summary/read-rail-summary.ts"
 
 export const DIRECTORY_PAGE_SIZE = 20
@@ -18,12 +18,15 @@ type FilePorts = {
 }
 
 type ReadyDirectory = { kind: "ready"; entries: readonly WorktreeEntry[]; offset: number }
-type Directory = { kind: "loading"; offset: number } | { kind: "unavailable" } | ReadyDirectory
+type PendingDirectory = { kind: "loading"; offset: number } | { kind: "unavailable" }
+type Directory = PendingDirectory | (ReadyDirectory & { allEntries: readonly WorktreeEntry[] })
+type FileFilter = "all" | "changed"
 type LoadingPreview = { kind: "loading"; path: string }
 type Preview = LoadingPreview | ({ path: string } & ({ kind: "unavailable" } | { kind: "ready"; value: FilePreview }))
 type FileTabPosition = {
   sessionId: SessionScope["id"]
   root: string
+  filter: FileFilter
   pages: ReadonlyMap<string, number>
   previewPath: string | null
 }
@@ -33,6 +36,7 @@ type Tree = {
   id: symbol
   scope: SessionScope
   root: string
+  filter: FileFilter
   directories: Map<string, Directory>
   preview: Preview | null
   changes: FileChanges | null | undefined
@@ -45,13 +49,15 @@ export type FileTabSnapshot = { kind: Empty } | {
   kind: "ready"
   id: symbol
   root: string
-  directories: ReadonlyMap<string, Directory>
+  filter: FileFilter
+  directories: ReadonlyMap<string, ReadyDirectory | PendingDirectory>
   preview: Preview | null
   changes: FileChanges | null | undefined
 }
 
 export type FileTabAction =
   | { kind: "reload" }
+  | { kind: "toggle-filter"; tree: symbol }
   | { kind: "select"; tree: symbol; path: string }
   | { kind: "page"; tree: symbol; path: string; direction: -1 | 1 }
 
@@ -68,6 +74,37 @@ function clearDescendants(tree: Tree, folder: string): void {
 
 function visibleEntries(directory: ReadyDirectory): readonly WorktreeEntry[] {
   return directory.entries.slice(directory.offset, directory.offset + DIRECTORY_PAGE_SIZE)
+}
+
+function loadedDirectory(tree: Tree, allEntries: readonly WorktreeEntry[], offset: number): Directory {
+  const { changes, filter } = tree
+  const entries = filter === "changed" && changes ? allEntries.filter((entry) => FileChanges.includesEntry(changes, entry)) : allEntries
+  const lastOffset = Math.floor(Math.max(0, entries.length - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE
+  return { kind: "ready", allEntries, entries, offset: Math.min(offset, lastOffset) }
+}
+
+function visibleEntry(tree: Tree, path: string): WorktreeEntry | undefined {
+  const directory = tree.directories.get(WorktreePath.parent(path))
+  if (directory?.kind !== "ready") {
+    return undefined
+  }
+  return visibleEntries(directory).find((entry) => entry.path === path)
+}
+
+function applyFilter(tree: Tree, resetPage: boolean): void {
+  // 親を開いてから子を読み込むため、親のページの更新が先に適用される。
+  for (const [path, directory] of tree.directories) {
+    if (path && !visibleEntry(tree, path)) {
+      tree.directories.delete(path)
+      continue
+    }
+    if (directory.kind === "ready") {
+      tree.directories.set(path, loadedDirectory(tree, directory.allEntries, resetPage ? 0 : directory.offset))
+    }
+  }
+  if (tree.preview && !visibleEntry(tree, tree.preview.path)) {
+    tree.preview = null
+  }
 }
 
 export function createFileTabState() {
@@ -88,13 +125,14 @@ export function createFileTabState() {
   }
 
   function suspend(): void {
-    if (tree) {
-      const { scope, root, directories, preview } = tree
+    // 絞り込みを復元するために Git を待っている間は、保存済みの位置を残す。
+    if (tree?.directories.size) {
+      const { scope, root, filter, directories, preview } = tree
       const pages = new Map(Array.from(directories, ([path, directory]) => [
         path, directory.kind === "unavailable" ? 0 : directory.offset,
       ]))
       // フォルダの一覧とファイル本文は残さず、戻るときに現在の内容を読み直す。
-      position = { sessionId: scope.id, root, pages, previewPath: preview?.path ?? null }
+      position = { sessionId: scope.id, root, filter, pages, previewPath: preview?.path ?? null }
     }
     resetView()
   }
@@ -130,17 +168,16 @@ export function createFileTabState() {
     if (!(await isActive(target, ports)) || target.directories.get(path) !== loading) {
       return
     }
-    let result: Directory
+    let entries: readonly WorktreeEntry[] | null
     try {
-      const entries = await ports.files.directory(target.root, path)
-      const lastOffset = Math.floor(Math.max(0, entries.length - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE
-      result = { kind: "ready", entries, offset: Math.min(loading.offset, lastOffset) }
+      entries = await ports.files.directory(target.root, path)
     } catch {
-      result = { kind: "unavailable" }
+      entries = null
     }
     if (!(await isActive(target, ports)) || target.directories.get(path) !== loading) {
       return
     }
+    const result: Directory = entries ? loadedDirectory(target, entries, loading.offset) : { kind: "unavailable" }
     target.directories.set(path, result)
     ports.redraw()
     if (result.kind !== "ready" || !restore) {
@@ -158,6 +195,7 @@ export function createFileTabState() {
   }
 
   async function loadTree(target: Tree, ports: FilePorts, restore?: Restoring): Promise<void> {
+    target.preview = restore?.preview ?? null
     await loadDirectory(target, "", ports, restore)
     if (tree === target && restore?.preview && target.preview === restore.preview) {
       // 消えたファイルや、再取得後のページにはないファイルは選択しない。
@@ -178,6 +216,12 @@ export function createFileTabState() {
       return
     }
     target.changes = changes
+    if (target.filter === "changed") {
+      if (!changes) {
+        target.filter = "all"
+      }
+      applyFilter(target, !changes)
+    }
     ports.redraw()
   }
 
@@ -224,17 +268,33 @@ export function createFileTabState() {
     }
     discovery = undefined
     if (tree?.root === root && SessionScope.equals(tree.scope, scope)) {
+      if (tree.filter === "changed" && tree.changes === undefined) {
+        // 絞り込みを復元するための最初の状態取得を待つ。
+        return
+      }
       return refreshChanges(tree, ports)
     }
     const saved = position
-    position = null
+    let filter: FileFilter = "all"
     let restore: Restoring | undefined
     if (saved?.root === root && saved.sessionId === scope.id) {
       const preview: LoadingPreview | null = saved.previewPath ? { kind: "loading", path: saved.previewPath } : null
       restore = { pages: saved.pages, preview }
+      filter = saved.filter
     }
-    const next: Tree = { id: Symbol(), scope, root, directories: new Map(), preview: restore?.preview ?? null, changes: undefined }
+    position = filter === "changed" ? saved : null
+    const next: Tree = { id: Symbol(), scope, root, filter, directories: new Map(), preview: null, changes: undefined }
     tree = next
+    if (filter === "changed") {
+      // 絞り込み後のページは、新しい変更印を取得してから復元する。
+      ports.redraw()
+      await refreshChanges(next, ports)
+      if (tree !== next) {
+        return
+      }
+      position = null
+      return loadTree(next, ports, next.filter === "changed" ? restore : undefined)
+    }
     await Promise.all([loadTree(next, ports, restore), refreshChanges(next, ports)])
   }
 
@@ -275,6 +335,15 @@ export function createFileTabState() {
     if (!tree || tree.id !== action.tree) {
       return
     }
+    if (action.kind === "toggle-filter") {
+      if (!tree.changes) {
+        return
+      }
+      tree.filter = tree.filter === "all" ? "changed" : "all"
+      applyFilter(tree, true)
+      ports.redraw()
+      return
+    }
     const { path } = action
     if (action.kind === "page") {
       const directory = tree.directories.get(path)
@@ -290,11 +359,7 @@ export function createFileTabState() {
       ports.redraw()
       return
     }
-    const directory = tree.directories.get(WorktreePath.parent(path))
-    if (directory?.kind !== "ready") {
-      return
-    }
-    const entry = visibleEntries(directory).find((candidate) => candidate.path === path)
+    const entry = visibleEntry(tree, path)
     if (entry?.kind === "file") {
       return openPreview(tree, path, ports)
     }
@@ -314,8 +379,17 @@ export function createFileTabState() {
     if (!tree) {
       return { kind: empty }
     }
-    const { id, root, directories, preview, changes } = tree
-    return { kind: "ready", id, root, directories, preview, changes }
+    const { id, root, filter, preview, changes } = tree
+    const directories = new Map<string, ReadyDirectory | PendingDirectory>()
+    for (const [path, directory] of tree.directories) {
+      if (directory.kind === "ready") {
+        const { kind, entries, offset } = directory
+        directories.set(path, { kind, entries, offset })
+        continue
+      }
+      directories.set(path, directory)
+    }
+    return { kind: "ready", id, root, filter, directories, preview, changes }
   }
 
   return { clear, suspend, snapshot, dispatch, refresh: (ports: FilePorts) => discover(ports, false) }

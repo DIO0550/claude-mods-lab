@@ -174,7 +174,7 @@ export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapsho
   })) })
   switch (tabs.active) {
     case "files":
-      return Box({ flexDirection: "column", children: [header, renderFileTab(ui, tabs.files)] })
+      return Box({ flexDirection: "column", children: [header, renderFileTab(ui, tabs.files, layout.columns)] })
     case "subagents":
       return Box({ flexDirection: "column", children: [header, renderSubagentTab(ui, tabs.subagents)] })
     case "overview":
