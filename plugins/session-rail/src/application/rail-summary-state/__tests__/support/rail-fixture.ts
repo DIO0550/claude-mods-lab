@@ -22,5 +22,6 @@ export const railPorts = {
     fileChanges: async () => null,
   },
   isPanePlaced: async () => true,
+  terminalAvailable: async () => false,
   redraw: () => {},
 }

@@ -28,6 +28,7 @@ type RailPorts = {
   sources: SummarySources
   files: WorktreeFileSources
   isPanePlaced(): Promise<boolean>
+  terminalAvailable(): Promise<boolean>
   redraw(): void
 }
 
@@ -42,6 +43,7 @@ export function createRailSummaryState() {
   let pane: PaneOpening | undefined
   let paneOpening: PaneOpening | undefined
   let refreshing: symbol | undefined
+  let canOpenTerminal = false
 
   function clear(): void {
     snapshot = { kind: "pending" }
@@ -49,6 +51,7 @@ export function createRailSummaryState() {
     pane = undefined
     paneOpening = undefined
     refreshing = undefined
+    canOpenTerminal = false
     context.collapse()
     pullRequest.clear()
     subagents.clear()
@@ -61,6 +64,15 @@ export function createRailSummaryState() {
     pane = opening
     paneOpening = opening
     return opening
+  }
+
+  async function checkTerminal(opening: PaneOpening, ports: RailPorts): Promise<void> {
+    const available = await ports.terminalAvailable().catch(() => false)
+    if (pane !== opening || !available) {
+      return
+    }
+    canOpenTerminal = true
+    ports.redraw()
   }
 
   async function refresh(ports: RailPorts, trigger: "pane-placed" | "main-turn-completed"): Promise<void> {
@@ -129,7 +141,8 @@ export function createRailSummaryState() {
         if (event.placement === "unplaced") {
           return
         }
-        return refresh(ports, "pane-placed")
+        await Promise.all([refresh(ports, "pane-placed"), checkTerminal(event.opening, ports)])
+        return
       case "pane-closed":
         clear()
         return
@@ -190,5 +203,6 @@ export function createRailSummaryState() {
   return {
     beginOpening, dispatch, snapshot: () => snapshot, pane: () => pane, tab: () => tab,
     context: context.snapshot, pullRequest: pullRequest.snapshot, subagents: subagents.snapshot, files: files.snapshot,
+    canOpenTerminal: () => canOpenTerminal,
   }
 }
