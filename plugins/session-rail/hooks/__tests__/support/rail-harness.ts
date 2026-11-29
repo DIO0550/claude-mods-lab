@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import type { AgentInfo, CommandRunResult, CommandSpec, On, PaneOpenArgs, SessionContextBreakdown, SessionUsage, SessionUsageArgs, UiOpenResult } from "claude-code"
+import type { AgentInfo, CommandRunResult, CommandSpec, FsBytes, FsEntry, FsReadBytesOptions, FsStat, FsStatOptions, On, PaneOpenArgs, SessionContextBreakdown, SessionUsage, SessionUsageArgs, UiOpenResult, VcsDetectInput, VcsStatusInput, VcsStatusResult, VcsWorkingCopy } from "claude-code"
 import { register } from "../../register.ts"
 
 export const PANE_ID = "claude-mods-lab-session-rail"
@@ -74,6 +74,25 @@ function createApi(openResult: UiOpenResult) {
       async list(): Promise<AgentInfo[]> {
         agentListCalls.push(sessionState.id)
         return sessionState.agents
+      },
+    },
+    fs: {
+      async stat(_path: string, _options?: FsStatOptions): Promise<FsStat> {
+        throw new Error("stat unavailable")
+      },
+      async list(_path: string): Promise<FsEntry[]> {
+        return []
+      },
+      async read(_path: string, _options: FsReadBytesOptions): Promise<FsBytes> {
+        throw new Error("read unavailable")
+      },
+    },
+    vcs: {
+      async detect(_input: VcsDetectInput): Promise<VcsWorkingCopy | null> {
+        return null
+      },
+      async status(_input: VcsStatusInput): Promise<VcsStatusResult> {
+        return { unknown: "status unavailable" }
       },
     },
     process: {

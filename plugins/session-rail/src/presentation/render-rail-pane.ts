@@ -3,6 +3,7 @@ import type { ContextAction, ContextBreakdownSnapshot } from "../application/con
 import type { PullRequestSnapshot } from "../application/pull-request-state/pull-request-state.ts"
 import type { RailSnapshot, RailTab } from "../application/rail-summary-state/rail-summary-state.ts"
 import { presentContextBreakdown } from "./context-breakdown-view/context-breakdown-view.ts"
+import { renderFileTab, type FileTabControls } from "./file-tab/file-tab.ts"
 import { presentPullRequest } from "./pull-request-view/pull-request-view.ts"
 import { presentRail } from "./rail-view/rail-view.ts"
 import { renderSubagentTab, type SubagentTabControls } from "./subagent-tab/subagent-tab.ts"
@@ -15,12 +16,13 @@ type ChangesControls = { pullRequest: PullRequestSnapshot; openLocalDiff?: () =>
 type PaneLayout = { placement: "dock" | "inline"; columns: number }
 type OverviewControls = { context?: ContextControls; changes?: ChangesControls }
 type RailControls = OverviewControls & {
-  tabs: { active: RailTab; select(tab: RailTab): void; subagents: SubagentTabControls }
+  tabs: { active: RailTab; select(tab: RailTab): void; subagents: SubagentTabControls; files: FileTabControls }
 }
 
 const TABS = [
   { tab: "overview", label: "概要" },
   { tab: "subagents", label: "サブエージェント" },
+  { tab: "files", label: "ファイル" },
 ] as const
 
 const CATEGORY_COLORS = { used: "#78c98a", buffer: "#e0b45b", free: "#809099", deferred: "#a1a6a6" }
@@ -163,12 +165,19 @@ export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapsho
   }
   const { Box, Button } = ui
   const { tabs } = controls
-  const header = Box({ flexDirection: "row", gap: 1, children: TABS.map(({ tab, label }) => Button({
+  const direction = layout.columns < 34 ? "column" : "row"
+  const header = Box({ flexDirection: direction, gap: direction === "row" ? 1 : 0, children: TABS.map(({ tab, label }) => Button({
     key: `session-rail-tab-${tab}`,
     label: tabs.active === tab ? `● ${label}` : label,
     plain: true,
     onPress: () => tabs.select(tab),
   })) })
-  const body = tabs.active === "subagents" ? renderSubagentTab(ui, tabs.subagents) : renderOverview(ui, layout, snapshot, controls)
-  return Box({ flexDirection: "column", children: [header, body] })
+  switch (tabs.active) {
+    case "files":
+      return Box({ flexDirection: "column", children: [header, renderFileTab(ui, tabs.files)] })
+    case "subagents":
+      return Box({ flexDirection: "column", children: [header, renderSubagentTab(ui, tabs.subagents)] })
+    case "overview":
+      return Box({ flexDirection: "column", children: [header, renderOverview(ui, layout, snapshot, controls)] })
+  }
 }
