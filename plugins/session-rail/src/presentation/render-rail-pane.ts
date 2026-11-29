@@ -16,7 +16,11 @@ type TerminalElements = Pick<Elements["terminal"], "Box" | "Text" | "Button" | "
 type TerminalNode = ReturnType<TerminalElements[keyof TerminalElements]>
 type ContextView = ReturnType<typeof presentContextBreakdown>
 type ContextControls = { snapshot: ContextBreakdownSnapshot; dispatch(action: ContextAction): void }
-type ChangesControls = { pullRequest: PullRequestSnapshot; openLocalDiff?: () => Promise<void> }
+type ChangesControls = {
+  pullRequest: PullRequestSnapshot
+  openLocalDiff?: () => Promise<void>
+  openChangedFiles?: () => Promise<void>
+}
 type PaneLayout = { placement: "dock" | "inline"; columns: number }
 type OverviewControls = {
   context?: ContextControls
@@ -118,6 +122,9 @@ function renderChangesControls(
   const rows: TerminalNode[] = []
   if (controls.openLocalDiff) {
     rows.push(Button({ key: "session-rail-local-diff", label: "ローカル差分を開く (/diff)", plain: true, onPress: controls.openLocalDiff }))
+  }
+  if (controls.openChangedFiles) {
+    rows.push(Button({ key: "session-rail-left-changes", label: "左に変更一覧 (tmux)", plain: true, onPress: controls.openChangedFiles }))
   }
   const { pullRequest } = controls
   if (pullRequest.kind === "none" && placement === "dock") {

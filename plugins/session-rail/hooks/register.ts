@@ -6,8 +6,10 @@ import type { SubagentAction } from "../src/application/subagent-list-state/suba
 import { SessionEvent, TurnOrigin } from "../src/domain/session-event.ts"
 import type { SideQuestion } from "../src/domain/side-question.ts"
 import { createSummarySources } from "../src/infrastructure/claude-code/summary-sources.ts"
-import { createTmuxTerminal } from "../src/infrastructure/claude-code/tmux-terminal.ts"
+import { CHANGE_PANE_COLUMNS, CHANGE_PANE_MIN_COLUMNS, createTmuxTerminal } from "../src/infrastructure/claude-code/tmux-terminal.ts"
 import { createWorktreeFileSources } from "../src/infrastructure/claude-code/worktree-file-sources.ts"
+import { readChangedFileLines } from "../src/infrastructure/git/read-worktree.ts"
+import { renderChangeSnapshot } from "../src/presentation/change-snapshot/change-snapshot.ts"
 import { renderRailPane } from "../src/presentation/render-rail-pane.ts"
 import { SIDE_CHAT_INPUT_KEY } from "../src/presentation/side-chat/side-chat.ts"
 
@@ -47,6 +49,60 @@ async function openWorkspaceTerminal($: EngineInterface, isCurrent: () => boolea
   }
 }
 
+async function openChangedFiles($: EngineInterface, isCurrent: () => boolean): Promise<void> {
+  if (!isCurrent()) {
+    return
+  }
+  const cwd = await $.session.cwd().catch(() => null)
+  if (!isCurrent()) {
+    return
+  }
+  if (!cwd) {
+    $.ui.toast("作業フォルダを取得できません。")
+    return
+  }
+  const files = await readChangedFileLines((args, cwd) => $.process.run(["git", "--no-optional-locks", ...args], {
+    cwd,
+    timeoutMs: 2500,
+  }), cwd)
+  if (!isCurrent()) {
+    return
+  }
+  if (!files) {
+    $.ui.toast("変更ファイルを取得できません。")
+    return
+  }
+  const result = await createTmuxTerminal($).openChangeSnapshot({
+    cwd,
+    text: renderChangeSnapshot(files, CHANGE_PANE_COLUMNS),
+    async isCurrent() {
+      const currentCwd = await $.session.cwd().catch(() => null)
+      return isCurrent() && currentCwd === cwd
+    },
+  })
+  if (!isCurrent() || result === "opened" || result === "cancelled") {
+    return
+  }
+  const messages = {
+    "too-narrow": `左に開くには、今の tmux ペインに ${CHANGE_PANE_MIN_COLUMNS} 列以上必要です。`,
+    zoomed: "tmux のズームを解除してから開いてください。",
+    unavailable: "左に変更一覧を開けませんでした。",
+  }
+  $.ui.toast(messages[result])
+}
+
+async function showChangedFiles($: EngineInterface, preview: { opening: boolean }, isCurrent: () => boolean): Promise<void> {
+  if (preview.opening || !isCurrent()) {
+    return
+  }
+  preview.opening = true
+  try {
+    await openChangedFiles($, isCurrent)
+  } finally {
+    preview.opening = false
+  }
+}
+
 async function runSideChat($: EngineInterface, question: SideQuestion, isCurrent: () => boolean): Promise<void> {
   // 回答が開いている間、Esc で右ペインごと閉じずにキーを本編側へ返す。
   await $.ui.open(PANE_OPTIONS).catch(() => {})
@@ -76,6 +132,7 @@ function dispatch($: EngineInterface, state: RailState, event: RailEvent): void 
 
 export function register(on: On): void {
   const state = createRailSummaryState()
+  const changedFilesPreview = { opening: false }
   let interactiveTerminal = false
 
   on("session.start", async ($, event, next) => {
@@ -195,6 +252,7 @@ export function register(on: On): void {
       return renderRailPane(ui, layout, snapshot, overview)
     }
     const { scope, worktree } = snapshot.summary
+    const canOpenChangedFiles = worktree.kind === "ready" && placement === "dock" && state.canOpenTerminal()
     return renderRailPane(ui, layout, snapshot, {
       ...overview,
       context: {
@@ -204,6 +262,7 @@ export function register(on: On): void {
       changes: {
         pullRequest: state.pullRequest(),
         openLocalDiff: worktree.kind === "ready" ? () => openLocalDiff($) : undefined,
+        openChangedFiles: canOpenChangedFiles ? () => showChangedFiles($, changedFilesPreview, isCurrentOverview) : undefined,
       },
     })
   })

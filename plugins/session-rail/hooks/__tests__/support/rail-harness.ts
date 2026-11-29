@@ -106,7 +106,7 @@ function createApi(openResult: UiOpenResult) {
       },
     },
     process: {
-      async run(args: readonly string[], options: { cwd?: string }) {
+      async run(args: readonly string[], options: { cwd?: string; stdin?: string }) {
         if (args[0] === "gh") {
           ghCalls.push({ args, cwd: options.cwd })
           return sessionState.gh

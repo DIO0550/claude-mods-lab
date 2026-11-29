@@ -120,6 +120,19 @@ function succeeded(result: GitOutput): boolean {
   return result.exitCode === 0 && !result.isStdoutTruncated
 }
 
+export async function readChangedFileLines(run: RunGit, cwd: string): Promise<readonly string[] | null> {
+  try {
+    // porcelain v1 の引用を使い、改行を含むファイル名も 1 行のまま表示する。
+    const result = await run(["-c", "core.quotepath=false", "status", "--porcelain=v1", "--untracked-files=all"], cwd)
+    if (!succeeded(result)) {
+      return null
+    }
+    return result.stdout === "" ? [] : result.stdout.replace(/\r?\n$/, "").split("\n")
+  } catch {
+    return null
+  }
+}
+
 export async function readUntrackedFiles(run: RunGit, cwd: string, folders: readonly string[]): Promise<readonly string[] | null> {
   if (folders.length === 0) {
     return []
