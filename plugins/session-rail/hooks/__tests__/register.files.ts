@@ -240,6 +240,35 @@ test("変更ありだけに切り替え、開いていた変更ファイルを�
   assert.deepEqual(rail.listed, [ROOT, CWD, ROOT, CWD])
 })
 
+test("別タブから戻る際に Git の状態が取れなくても、全件表示でプレビューを読み直す", async () => {
+  const rail = fileHarness()
+  await rail.open()
+  await rail.press(FILES)
+  await rail.press(FILTER)
+  await rail.press(entryKey("src"))
+  await rail.press(entryKey("src/index.ts"))
+  assert.ok((await rail.render("dock")).includes("    hello 日本語"))
+  await rail.press(OVERVIEW)
+
+  rail.api.vcs.status = async () => { throw new Error("status unavailable") }
+  const read = rail.api.fs.read
+  rail.api.fs.read = async (path, options) => {
+    await read(path, options)
+    return { base64: Buffer.from("updated after return\n").toString("base64") }
+  }
+  await rail.press(FILES)
+
+  const view = await rail.render("inline")
+  assert.ok(view.includes("Git の変更印を取得できません"))
+  assert.ok(view.includes("· README.md"))
+  assert.ok(view.includes("▾ src/"))
+  assert.ok(view.includes("  ▾ index.ts"))
+  assert.ok(view.includes("    updated after return"))
+  assert.ok(!view.includes("    hello 日本語"))
+  assert.deepEqual(rail.listed, [ROOT, CWD, ROOT, CWD])
+  assert.deepEqual(rail.reads.map(({ path }) => path), [`${CWD}/index.ts`, `${CWD}/index.ts`])
+})
+
 test("変更なしと取得不可を区別し、取得できないときは全項目を閲覧できる", async () => {
   const rail = fileHarness()
   const status = Promise.withResolvers<VcsStatusResult>()

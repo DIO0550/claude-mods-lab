@@ -23,14 +23,15 @@ type Directory = PendingDirectory | (ReadyDirectory & { allEntries: readonly Wor
 type FileFilter = "all" | "changed"
 type LoadingPreview = { kind: "loading"; path: string }
 type Preview = LoadingPreview | ({ path: string } & ({ kind: "unavailable" } | { kind: "ready"; value: FilePreview }))
+type PagePosition = { offset: number; firstPath?: string }
 type FileTabPosition = {
   sessionId: SessionScope["id"]
   root: string
   filter: FileFilter
-  pages: ReadonlyMap<string, number>
+  pages: ReadonlyMap<string, PagePosition>
   previewPath: string | null
 }
-type Restoring = { pages: FileTabPosition["pages"]; preview: LoadingPreview | null }
+type Restoring = Pick<FileTabPosition, "filter" | "pages"> & { preview: LoadingPreview | null }
 
 type Tree = {
   id: symbol
@@ -76,10 +77,30 @@ function visibleEntries(directory: ReadyDirectory): readonly WorktreeEntry[] {
   return directory.entries.slice(directory.offset, directory.offset + DIRECTORY_PAGE_SIZE)
 }
 
+function pageStart(index: number): number {
+  return Math.floor(Math.max(0, index) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE
+}
+
+function fullListOffset(entries: readonly WorktreeEntry[], folder: string, restore: Restoring): number {
+  // 絞り込み前後でページ番号は対応しない。選択、展開、直前の先頭行の順にパスで探す。
+  const preview = restore.preview?.path
+  const selected = preview ? entries.findIndex((entry) => WorktreePath.includes(entry.path, preview)) : -1
+  if (selected >= 0) {
+    return pageStart(selected)
+  }
+  const expanded = entries.findIndex((entry) => entry.kind === "dir" && restore.pages.has(entry.path))
+  if (expanded >= 0) {
+    return pageStart(expanded)
+  }
+  const saved = restore.pages.get(folder)
+  const first = entries.findIndex((entry) => entry.path === saved?.firstPath)
+  return first >= 0 ? pageStart(first) : saved?.offset ?? 0
+}
+
 function loadedDirectory(tree: Tree, allEntries: readonly WorktreeEntry[], offset: number): Directory {
   const { changes, filter } = tree
   const entries = filter === "changed" && changes ? allEntries.filter((entry) => FileChanges.includesEntry(changes, entry)) : allEntries
-  const lastOffset = Math.floor(Math.max(0, entries.length - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE
+  const lastOffset = pageStart(entries.length - 1)
   return { kind: "ready", allEntries, entries, offset: Math.min(offset, lastOffset) }
 }
 
@@ -128,9 +149,10 @@ export function createFileTabState() {
     // 絞り込みを復元するために Git を待っている間は、保存済みの位置を残す。
     if (tree?.directories.size) {
       const { scope, root, filter, directories, preview } = tree
-      const pages = new Map(Array.from(directories, ([path, directory]) => [
-        path, directory.kind === "unavailable" ? 0 : directory.offset,
-      ]))
+      const pages = new Map(Array.from(directories, ([path, directory]) => [path, {
+        offset: directory.kind === "unavailable" ? 0 : directory.offset,
+        firstPath: directory.kind === "ready" ? directory.entries[directory.offset]?.path : undefined,
+      }]))
       // フォルダの一覧とファイル本文は残さず、戻るときに現在の内容を読み直す。
       position = { sessionId: scope.id, root, filter, pages, previewPath: preview?.path ?? null }
     }
@@ -162,7 +184,7 @@ export function createFileTabState() {
   }
 
   async function loadDirectory(target: Tree, path: string, ports: FilePorts, restore?: Restoring): Promise<void> {
-    const loading = { kind: "loading", offset: restore?.pages.get(path) ?? 0 } as const
+    const loading = { kind: "loading", offset: restore?.pages.get(path)?.offset ?? 0 } as const
     target.directories.set(path, loading)
     ports.redraw()
     if (!(await isActive(target, ports)) || target.directories.get(path) !== loading) {
@@ -177,7 +199,11 @@ export function createFileTabState() {
     if (!(await isActive(target, ports)) || target.directories.get(path) !== loading) {
       return
     }
-    const result: Directory = entries ? loadedDirectory(target, entries, loading.offset) : { kind: "unavailable" }
+    let offset = loading.offset
+    if (entries && target.filter === "all" && restore?.filter === "changed") {
+      offset = fullListOffset(entries, path, restore)
+    }
+    const result: Directory = entries ? loadedDirectory(target, entries, offset) : { kind: "unavailable" }
     target.directories.set(path, result)
     ports.redraw()
     if (result.kind !== "ready" || !restore) {
@@ -279,7 +305,7 @@ export function createFileTabState() {
     let restore: Restoring | undefined
     if (saved?.root === root && saved.sessionId === scope.id) {
       const preview: LoadingPreview | null = saved.previewPath ? { kind: "loading", path: saved.previewPath } : null
-      restore = { pages: saved.pages, preview }
+      restore = { filter: saved.filter, pages: saved.pages, preview }
       filter = saved.filter
     }
     position = filter === "changed" ? saved : null
@@ -293,7 +319,7 @@ export function createFileTabState() {
         return
       }
       position = null
-      return loadTree(next, ports, next.filter === "changed" ? restore : undefined)
+      return loadTree(next, ports, restore)
     }
     await Promise.all([loadTree(next, ports, restore), refreshChanges(next, ports)])
   }
