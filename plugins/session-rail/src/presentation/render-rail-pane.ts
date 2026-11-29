@@ -1,8 +1,10 @@
 import type { Elements } from "claude-code"
+import type { BackgroundTaskSnapshot } from "../application/background-task-state/background-task-state.ts"
 import type { ContextAction, ContextBreakdownSnapshot } from "../application/context-breakdown-state/context-breakdown-state.ts"
 import type { PullRequestSnapshot } from "../application/pull-request-state/pull-request-state.ts"
 import type { RailSnapshot, RailTab } from "../application/rail-summary-state/rail-summary-state.ts"
 import type { SideChatAction, SideChatSnapshot } from "../application/side-chat-state/side-chat-state.ts"
+import { renderBackgroundTaskTab } from "./background-task-tab/background-task-tab.ts"
 import { presentContextBreakdown } from "./context-breakdown-view/context-breakdown-view.ts"
 import { renderFileTab, type FileTabControls } from "./file-tab/file-tab.ts"
 import { presentPullRequest } from "./pull-request-view/pull-request-view.ts"
@@ -23,14 +25,22 @@ type OverviewControls = {
   sideChat?: { snapshot: SideChatSnapshot; dispatch(action: SideChatAction): void }
 }
 type RailControls = OverviewControls & {
-  tabs: { active: RailTab; select(tab: RailTab): void; subagents: SubagentTabControls; files: FileTabControls }
+  tabs: {
+    active: RailTab
+    select(tab: RailTab): void
+    subagents: SubagentTabControls
+    files: FileTabControls
+    backgroundTasks: BackgroundTaskSnapshot
+  }
 }
 
 const TABS = [
   { tab: "overview", label: "概要" },
   { tab: "subagents", label: "サブエージェント" },
   { tab: "files", label: "ファイル" },
+  { tab: "tasks", label: "タスク" },
 ] as const
+const TAB_ROW_MIN_COLUMNS = 40
 
 const CATEGORY_COLORS = { used: "#78c98a", buffer: "#e0b45b", free: "#809099", deferred: "#a1a6a6" }
 
@@ -193,7 +203,7 @@ export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapsho
   }
   const { Box, Button } = ui
   const { tabs } = controls
-  const direction = layout.columns < 34 ? "column" : "row"
+  const direction = layout.columns < TAB_ROW_MIN_COLUMNS ? "column" : "row"
   const header = Box({ flexDirection: direction, gap: direction === "row" ? 1 : 0, children: TABS.map(({ tab, label }) => Button({
     key: `session-rail-tab-${tab}`,
     label: tabs.active === tab ? `● ${label}` : label,
@@ -205,6 +215,8 @@ export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapsho
       return Box({ flexDirection: "column", children: [header, renderFileTab(ui, tabs.files, layout.columns)] })
     case "subagents":
       return Box({ flexDirection: "column", children: [header, renderSubagentTab(ui, tabs.subagents)] })
+    case "tasks":
+      return Box({ flexDirection: "column", children: [header, renderBackgroundTaskTab(ui, tabs.backgroundTasks)] })
     case "overview":
       return Box({ flexDirection: "column", children: [header, renderOverview(ui, layout, snapshot, controls)] })
   }

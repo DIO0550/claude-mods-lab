@@ -76,9 +76,11 @@ function dispatch($: EngineInterface, state: RailState, event: RailEvent): void 
 
 export function register(on: On): void {
   const state = createRailSummaryState()
+  let interactiveTerminal = false
 
   on("session.start", async ($, event, next) => {
-    if (!event.isInteractive || event.surface !== "terminal") {
+    interactiveTerminal = event.isInteractive && event.surface === "terminal"
+    if (!interactiveTerminal) {
       return next(event)
     }
 
@@ -138,6 +140,16 @@ export function register(on: On): void {
     return result
   })
 
+  on("classic.Stop", ($, event, next) => {
+    if (interactiveTerminal && event.agent_id === undefined) {
+      dispatch($, state, {
+        kind: "background-tasks-reported",
+        report: { sessionId: event.session_id, tasks: event.background_tasks },
+      })
+    }
+    return next(event)
+  })
+
   on("ui.render", { component: "Pane" }, ($, event, next) => {
     if (event.requestId !== PANE_ID || event.surface !== "terminal") {
       return next(event)
@@ -162,6 +174,7 @@ export function register(on: On): void {
         snapshot: state.files(),
         dispatch: (action: FileTabAction) => dispatch($, state, { kind: "file-control", pane, action }),
       },
+      backgroundTasks: state.backgroundTasks(),
     }
     const isCurrentOverview = () => state.pane() === pane && state.tab() === "overview"
     const openTerminal = state.canOpenTerminal() ? () => openWorkspaceTerminal($, isCurrentOverview) : undefined

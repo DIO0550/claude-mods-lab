@@ -1,11 +1,11 @@
 # session-rail 設計・仕様メモ
 
-Claude Code CLI で会話を続けながら、現在セッションの環境・コンテキスト・変更・サブエージェント・ファイルを確認する Mod（`plugins/session-rail`、起動コマンド `/rail`）の設計メモ。画面モックは [design.html](design.html)。
+Claude Code CLI で会話を続けながら、現在セッションの環境・コンテキスト・変更・サブエージェント・ファイル・バックグラウンド作業を確認する Mod（`plugins/session-rail`、起動コマンド `/rail`）の設計メモ。画面モックは [design.html](design.html)。
 
 ## 範囲
 
-- **実装済み**: `/rail` の開閉と `dock` / `inline` 配置、「概要」タブ（環境・コンテキスト使用量と内訳・ローカル差分・`/diff` 起動・PR と CI・tmux でのターミナル起動・サイドチャット）、「サブエージェント」タブ、「ファイル」タブ（閲覧・プレビュー・変更フィルタ・閲覧位置復元）
-- **未実装・今後**: バックグラウンドタスク（`/tasks`）、左右同時常駐（現行 Mods API に左ペイン指定がないため、必要になったら tmux 等の外側 UI で別途検討）
+- **実装済み**: `/rail` の開閉と `dock` / `inline` 配置、「概要」タブ（環境・コンテキスト使用量と内訳・ローカル差分・`/diff` 起動・PR と CI・tmux でのターミナル起動・サイドチャット）、「サブエージェント」タブ、「ファイル」タブ（閲覧・プレビュー・変更フィルタ・閲覧位置復元）、「タスク」タブ
+- **今後の検討**: 左右同時常駐（現行 Mods API に左ペイン指定がないため、必要になったら tmux 等の外側 UI で別途検討）
 - **対象外**: Claude Desktop 本体の変更、別セッションへの切り替え、埋め込みブラウザ／ターミナル、自前エディタ
 
 ## 構成
@@ -15,7 +15,7 @@ Claude Code CLI で会話を続けながら、現在セッションの環境・�
 | `plugins/session-rail/.claude-plugin/plugin.json` | Mod のメタデータ |
 | `plugins/session-rail/hooks/hooks.json` | hooks モジュールのエントリ指定 |
 | `plugins/session-rail/hooks/register.ts` | ホストのイベント登録と各層の接続 |
-| `plugins/session-rail/src/domain/` | セッションイベント、コンテキスト使用量・内訳、worktree、ローカル差分、PR、サブエージェント、ファイルの型と判断ロジック |
+| `plugins/session-rail/src/domain/` | セッションイベント、コンテキスト使用量・内訳、worktree、ローカル差分、PR、サブエージェント、ファイル、タスクの型と判断ロジック |
 | `plugins/session-rail/src/application/` | 状態管理とデータ取得の制御（`SummarySources` などの抽象ポート経由で取得） |
 | `plugins/session-rail/src/infrastructure/claude-code/` | Claude Code API・tmux ターミナルとの接続 |
 | `plugins/session-rail/src/infrastructure/git/` | worktree 検出と Git コマンド出力の解析 |
@@ -52,7 +52,7 @@ stateDiagram-v2
 - ペインを開いたら先に環境・コンテキスト・ローカル差分を表示し、PR は後から差し込む。
 - 表示中はメインターン完了時に再取得する。サブエージェントタブ表示中はサブエージェントの開始・完了でも一覧を更新する。
 - セッション ID・worktree・ブランチの組が取得途中で変わったら、古い結果は破棄する。
-- ペインを閉じたら自動更新を止め、進行中の取得結果も破棄する。Git や `gh` が使えない場所でも `/rail` は開ける。
+- ペインを閉じたら作業情報の自動取得を止め、進行中の取得結果も破棄する。応答終了時のタスク報告だけは、次に開くときのためメモリに保持する。Git や `gh` が使えない場所でも `/rail` は開ける。
 
 ### 各項目の仕様
 
@@ -86,6 +86,10 @@ stateDiagram-v2
   - プレビューは UTF-8 テキストの先頭（最大 4 KiB・40 行）まで。Git 状態が取得できなくても閲覧できる。
   - 「変更ありだけ表示」はページ分けの前に変更のある項目とその親フォルダで絞り込む。未追跡フォルダは `.gitignore` に従って配下を補う。削除済みファイルは実ファイル一覧に載せず `/diff` で確認する。
   - 同じセッション・worktree でタブを往復するときは閲覧位置と絞り込みを復元し、フォルダ一覧と選択中ファイルを再取得する。ペインを閉じるか「一覧を更新」でリセットする。
+- **バックグラウンドタスク**
+  - `classic.Stop` の `background_tasks` のうち、現セッション ID に対応するシェル、監視、ワークフロー、MCP タスクの待機中・実行中の項目を表示する。セッション終了時に破棄する。
+  - 組み込みの `/tasks` は呼ばず、別の Claude セッションやサブエージェントは表示しない。説明と状態だけを表示し、コマンドや出力の詳細、タスクの停止は扱わない。
+  - 一覧は応答終了時点のもので、常時監視は行わない。初回報告前、一覧が渡されない場合、報告に対象タスクがない場合を区別する。組織設定によりフックが実行されない環境では未取得のままになる。
 
 ## 実機確認の記録
 
@@ -108,11 +112,16 @@ Claude Code 2.1.332（Linux 擬似端末）で、メインとは別の Git workt
 
 右ペインのフォーカスが残る場合は、最初の Esc でペインを閉じずにキーを返し、次の Esc で回答を閉じた。本編の応答中に送ったサイド質問は、ターン終了後に実行された。
 
+### バックグラウンドタスク
+
+同じ 3 条件で、Claude Code に無害な待機用シェルをバックグラウンド実行させた。応答終了後にタスク名と「実行中」を表示し、シェルの終了通知に続く応答が終わると一覧から消えることを確認した。モデル応答はローカルのテストサーバーから返した。
+
 ## 参考
 
 - [Claude Code Mods 作成ガイド](https://code.claude.com/docs/en/plugins/mods/create)
 - [Mods UI ガイド](https://code.claude.com/docs/en/plugins/mods/interface)
 - [Mods API リファレンス](https://code.claude.com/docs/en/plugins/mods/reference)
+- [応答終了時の Stop フック](https://code.claude.com/docs/en/hooks#stop-input)
 - [公開型定義 (`claude-code.d.ts`)](https://github.com/anthropics/claude-code/blob/main/mods/types/claude-code.d.ts)
 - [Mods テストガイド](https://code.claude.com/docs/en/plugins/mods/test)
 - [GitHub CLI `gh pr view`](https://cli.github.com/manual/gh_pr_view)

@@ -1,6 +1,7 @@
 import type { SessionEvent } from "../../domain/session-event.ts"
 import { SessionScope, type RailSummary } from "../../domain/session-summary.ts"
 import type { SideQuestion } from "../../domain/side-question.ts"
+import { createBackgroundTaskState, type BackgroundTaskReport } from "../background-task-state/background-task-state.ts"
 import { createContextBreakdownState, type ContextAction } from "../context-breakdown-state/context-breakdown-state.ts"
 import { createFileTabState, type FileTabAction, type WorktreeFileSources } from "../file-tab-state/file-tab-state.ts"
 import { createPullRequestState } from "../pull-request-state/pull-request-state.ts"
@@ -12,7 +13,7 @@ export type RailSnapshot =
   | { kind: "pending" }
   | { kind: "ready"; summary: RailSummary }
 
-export type RailTab = "overview" | "subagents" | "files"
+export type RailTab = "overview" | "subagents" | "files" | "tasks"
 
 type PaneOpening = { readonly kind: "pane-opening" }
 
@@ -25,7 +26,7 @@ type PaneEvent =
   | { kind: "file-control"; pane: PaneOpening; action: FileTabAction }
   | { kind: "side-chat-control"; pane: PaneOpening; action: SideChatAction }
 
-export type RailEvent = SessionEvent | PaneEvent
+export type RailEvent = SessionEvent | PaneEvent | { kind: "background-tasks-reported"; report: BackgroundTaskReport }
 
 type RailPorts = {
   sources: SummarySources
@@ -43,6 +44,7 @@ export function createRailSummaryState() {
   const pullRequest = createPullRequestState()
   const subagents = createSubagentListState()
   const files = createFileTabState()
+  const backgroundTasks = createBackgroundTaskState()
   const sideChat = createSideChatState()
   // 配置と取得は別々に完了する。ターン終了で配置待ちの操作を取り消さない。
   let pane: PaneOpening | undefined
@@ -173,6 +175,10 @@ export function createRailSummaryState() {
           ports.redraw()
           return files.refresh(ports)
         }
+        if (tab === "tasks") {
+          ports.redraw()
+          return
+        }
         if (snapshot.kind === "ready" && context.snapshot().kind !== "collapsed") {
           return context.refresh(snapshot.summary.scope, ports)
         }
@@ -193,8 +199,18 @@ export function createRailSummaryState() {
           return
         }
         return sideChat.dispatch(event.action, ports)
+      case "background-tasks-reported":
+        return backgroundTasks.observe(event.report, {
+          sessionId: ports.sources.sessionId,
+          redraw: () => {
+            if (pane && tab === "tasks") {
+              ports.redraw()
+            }
+          },
+        })
       case "session-ended":
         clear()
+        backgroundTasks.clear()
         ports.redraw()
         return
       case "turn-started":
@@ -214,7 +230,7 @@ export function createRailSummaryState() {
   return {
     beginOpening, dispatch, snapshot: () => snapshot, pane: () => pane, tab: () => tab,
     context: context.snapshot, pullRequest: pullRequest.snapshot, subagents: subagents.snapshot, files: files.snapshot,
-    sideChat: sideChat.snapshot,
+    sideChat: sideChat.snapshot, backgroundTasks: backgroundTasks.snapshot,
     canOpenTerminal: () => canOpenTerminal,
   }
 }
