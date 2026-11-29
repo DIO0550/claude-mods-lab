@@ -1,16 +1,20 @@
 import type { EngineInterface, On } from "claude-code"
 import type { FileTabAction } from "../src/application/file-tab-state/file-tab-state.ts"
 import { createRailSummaryState, type RailEvent, type RailTab } from "../src/application/rail-summary-state/rail-summary-state.ts"
+import type { SideChatAction } from "../src/application/side-chat-state/side-chat-state.ts"
 import type { SubagentAction } from "../src/application/subagent-list-state/subagent-list-state.ts"
 import { SessionEvent, TurnOrigin } from "../src/domain/session-event.ts"
+import type { SideQuestion } from "../src/domain/side-question.ts"
 import { createSummarySources } from "../src/infrastructure/claude-code/summary-sources.ts"
 import { createTmuxTerminal } from "../src/infrastructure/claude-code/tmux-terminal.ts"
 import { createWorktreeFileSources } from "../src/infrastructure/claude-code/worktree-file-sources.ts"
 import { renderRailPane } from "../src/presentation/render-rail-pane.ts"
+import { SIDE_CHAT_INPUT_KEY } from "../src/presentation/side-chat/side-chat.ts"
 
 const COMMAND = "rail"
 const PANE_ID = "claude-mods-lab-session-rail"
-const TITLE = "セッション"
+const PANE_OPTIONS = { id: PANE_ID, title: "セッション", columns: 42, rows: 7 }
+const PANE_CLOSE_ON_ESCAPE = { ...PANE_OPTIONS, closeOnEscape: true } as const
 
 type RailState = ReturnType<typeof createRailSummaryState>
 
@@ -43,6 +47,21 @@ async function openWorkspaceTerminal($: EngineInterface, isCurrent: () => boolea
   }
 }
 
+async function runSideChat($: EngineInterface, question: SideQuestion, isCurrent: () => boolean): Promise<void> {
+  // 回答が開いている間、Esc で右ペインごと閉じずにキーを本編側へ返す。
+  await $.ui.open(PANE_OPTIONS).catch(() => {})
+  if (!isCurrent()) {
+    return
+  }
+  try {
+    await $.command.run({ command: "btw", args: question.text })
+  } finally {
+    if (isCurrent()) {
+      await $.ui.open(PANE_CLOSE_ON_ESCAPE).catch(() => {})
+    }
+  }
+}
+
 function dispatch($: EngineInterface, state: RailState, event: RailEvent): void {
   // データの取得不可は各セクションで扱う。UI の切断で会話を止めない。
   void state.dispatch(event, {
@@ -50,6 +69,7 @@ function dispatch($: EngineInterface, state: RailState, event: RailEvent): void 
     files: createWorktreeFileSources($),
     isPanePlaced: () => isRailPlaced($),
     terminalAvailable: createTmuxTerminal($).available,
+    sendSideQuestion: (question) => runSideChat($, question, () => event.kind === "side-chat-control" && state.pane() === event.pane),
     redraw: () => $.ui.invalidate("ui.render"),
   }).catch(() => {})
 }
@@ -81,13 +101,7 @@ export function register(on: On): void {
     }
 
     const opening = state.beginOpening()
-    const pane = await $.ui.open({
-      id: PANE_ID,
-      title: TITLE,
-      closeOnEscape: true,
-      columns: 42,
-      rows: 7,
-    })
+    const pane = await $.ui.open(PANE_CLOSE_ON_ESCAPE)
     const placement = pane.isPlaced ? "placed" : "unplaced"
     dispatch($, state, { kind: "pane-placement-finished", opening, placement })
     if (!pane.isPlaced) {
@@ -151,7 +165,19 @@ export function register(on: On): void {
     }
     const isCurrentOverview = () => state.pane() === pane && state.tab() === "overview"
     const openTerminal = state.canOpenTerminal() ? () => openWorkspaceTerminal($, isCurrentOverview) : undefined
-    const overview = { tabs, openTerminal }
+    const sideChat = {
+      snapshot: state.sideChat(),
+      dispatch: (action: SideChatAction) => {
+        if (!isCurrentOverview()) {
+          return
+        }
+        dispatch($, state, { kind: "side-chat-control", pane, action })
+        if (action.kind === "open") {
+          void $.ui.focus({ requestId: PANE_ID, key: SIDE_CHAT_INPUT_KEY }).catch(() => {})
+        }
+      },
+    }
+    const overview = { tabs, openTerminal, sideChat }
     if (snapshot.kind !== "ready") {
       return renderRailPane(ui, layout, snapshot, overview)
     }

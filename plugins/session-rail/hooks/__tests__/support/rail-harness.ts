@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import type { AgentInfo, CommandRunResult, CommandSpec, FsBytes, FsEntry, FsReadBytesOptions, FsStat, FsStatOptions, On, PaneOpenArgs, SessionContextBreakdown, SessionUsage, SessionUsageArgs, UiOpenResult, VcsDetectInput, VcsStatusInput, VcsStatusResult, VcsWorkingCopy } from "claude-code"
+import type { AgentInfo, CommandRunArgs, CommandRunResult, CommandSpec, FsBytes, FsEntry, FsReadBytesOptions, FsStat, FsStatOptions, On, PaneOpenArgs, SessionContextBreakdown, SessionUsage, SessionUsageArgs, UiFocusArgs, UiOpenResult, VcsDetectInput, VcsStatusInput, VcsStatusResult, VcsWorkingCopy } from "claude-code"
 import { register } from "../../register.ts"
 
 export const PANE_ID = "claude-mods-lab-session-rail"
@@ -8,12 +8,15 @@ export const CWD = "/workspace/rail-worktree/src"
 export const ROOT = "/workspace/rail-worktree"
 
 type Tree = {
-  type: "Box" | "Text" | "Button" | "Link"
+  type: "Box" | "Text" | "Button" | "Link" | "Input"
   children?: readonly (Tree | string)[]
   key?: string
   label?: string
   href?: string
+  value?: string
   onPress?: () => void | Promise<void>
+  onInput?: (value: string) => void
+  onSubmit?: (value: string) => void
 }
 
 type Hook = (
@@ -30,7 +33,8 @@ function createApi(openResult: UiOpenResult) {
   const redraws: string[] = []
   const gitCalls: Array<{ args: readonly string[]; cwd?: string }> = []
   const ghCalls: typeof gitCalls = []
-  const commandRuns: string[] = []
+  const commandRuns: CommandRunArgs[] = []
+  const focusCalls: UiFocusArgs[] = []
   const toasts: string[] = []
   const agentListCalls: string[] = []
   const viewChanges: (string | undefined)[] = []
@@ -55,6 +59,7 @@ function createApi(openResult: UiOpenResult) {
     gitCalls,
     ghCalls,
     commandRuns,
+    focusCalls,
     toasts,
     agentListCalls,
     viewChanges,
@@ -129,12 +134,16 @@ function createApi(openResult: UiOpenResult) {
         commands.push(spec)
         return { command: spec.name }
       },
-      async run({ command }: { command: string }): Promise<CommandRunResult> {
-        commandRuns.push(command)
+      async run(args: CommandRunArgs): Promise<CommandRunResult> {
+        commandRuns.push(args)
         return {}
       },
     },
     ui: {
+      async focus(args: UiFocusArgs) {
+        focusCalls.push(args)
+        return {}
+      },
       async panes() {
         return [...openPanes].map((id) => ({ id, isPlaced: openResult.isPlaced }))
       },
@@ -162,6 +171,7 @@ function createApi(openResult: UiOpenResult) {
           Text: (props: Omit<Tree, "type">): Tree => ({ type: "Text", ...props }),
           Button: (props: Omit<Tree, "type">): Tree => ({ type: "Button", ...props }),
           Link: (props: Omit<Tree, "type">): Tree => ({ type: "Link", ...props }),
+          Input: (props: Omit<Tree, "type">): Tree => ({ type: "Input", ...props }),
         }
       },
     },
@@ -195,9 +205,14 @@ export function harness(openResult: UiOpenResult = { isPlaced: true }) {
       return lines(await renderTree(placement))
     },
     async buttonPress(key: string, placement: "dock" | "inline" = "dock") {
-      const button = findButton(await renderTree(placement), key)
+      const button = findElement(await renderTree(placement), "Button", key)
       assert.ok(button?.onPress, `missing button ${key}`)
       return button.onPress
+    },
+    async input(key: string, placement: "dock" | "inline" = "dock") {
+      const element = findElement(await renderTree(placement), "Input", key)
+      assert.ok(element?.onInput && element.onSubmit, `missing input ${key}`)
+      return { value: element.value, change: element.onInput, submit: element.onSubmit }
     },
     async fire(event: string, input: Record<string, unknown>) {
       const hook = hooks.get(event)
@@ -214,17 +229,17 @@ function lines(tree: Tree): string[] {
   return (tree.children ?? []).flatMap((child) => typeof child === "string" ? [child] : lines(child))
 }
 
-function findButton(tree: Tree, key: string): Tree | undefined {
-  if (tree.type === "Button" && tree.key === key) {
+function findElement(tree: Tree, type: Tree["type"], key: string): Tree | undefined {
+  if (tree.type === type && tree.key === key) {
     return tree
   }
   for (const child of tree.children ?? []) {
     if (typeof child === "string") {
       continue
     }
-    const button = findButton(child, key)
-    if (button) {
-      return button
+    const element = findElement(child, type, key)
+    if (element) {
+      return element
     }
   }
 }

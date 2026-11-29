@@ -2,19 +2,26 @@ import type { Elements } from "claude-code"
 import type { ContextAction, ContextBreakdownSnapshot } from "../application/context-breakdown-state/context-breakdown-state.ts"
 import type { PullRequestSnapshot } from "../application/pull-request-state/pull-request-state.ts"
 import type { RailSnapshot, RailTab } from "../application/rail-summary-state/rail-summary-state.ts"
+import type { SideChatAction, SideChatSnapshot } from "../application/side-chat-state/side-chat-state.ts"
 import { presentContextBreakdown } from "./context-breakdown-view/context-breakdown-view.ts"
 import { renderFileTab, type FileTabControls } from "./file-tab/file-tab.ts"
 import { presentPullRequest } from "./pull-request-view/pull-request-view.ts"
 import { presentRail } from "./rail-view/rail-view.ts"
+import { renderSideChat, SIDE_CHAT_LABEL } from "./side-chat/side-chat.ts"
 import { renderSubagentTab, type SubagentTabControls } from "./subagent-tab/subagent-tab.ts"
 
-type TerminalElements = Pick<Elements["terminal"], "Box" | "Text" | "Button" | "Link">
+type TerminalElements = Pick<Elements["terminal"], "Box" | "Text" | "Button" | "Link" | "Input">
 type TerminalNode = ReturnType<TerminalElements[keyof TerminalElements]>
 type ContextView = ReturnType<typeof presentContextBreakdown>
 type ContextControls = { snapshot: ContextBreakdownSnapshot; dispatch(action: ContextAction): void }
 type ChangesControls = { pullRequest: PullRequestSnapshot; openLocalDiff?: () => Promise<void> }
 type PaneLayout = { placement: "dock" | "inline"; columns: number }
-type OverviewControls = { context?: ContextControls; changes?: ChangesControls; openTerminal?: () => Promise<void> }
+type OverviewControls = {
+  context?: ContextControls
+  changes?: ChangesControls
+  openTerminal?: () => Promise<void>
+  sideChat?: { snapshot: SideChatSnapshot; dispatch(action: SideChatAction): void }
+}
 type RailControls = OverviewControls & {
   tabs: { active: RailTab; select(tab: RailTab): void; subagents: SubagentTabControls; files: FileTabControls }
 }
@@ -132,18 +139,30 @@ function renderOverview(
   controls?: OverviewControls,
 ) {
   const { Box, Button, Text } = ui
+  const sideChat = controls?.sideChat
+  if (sideChat && sideChat.snapshot.kind !== "closed") {
+    return renderSideChat(ui, sideChat.snapshot, sideChat.dispatch)
+  }
   const [environment, context, changes] = presentRail(snapshot)
   const contextControls = controls?.context
   const view = contextControls?.snapshot.kind === "ready" ? presentContextBreakdown(contextControls.snapshot, columns) : null
   const contextRows = renderContextControls(ui, contextControls, view)
   const changesRows = renderChangesControls(ui, controls?.changes, placement)
-  const terminalRows: TerminalNode[] = []
+  const actions: TerminalNode[] = []
   if (controls?.openTerminal) {
-    terminalRows.push(Button({
+    actions.push(Button({
       key: "session-rail-open-terminal",
       label: "ターミナルを下に開く (tmux)",
       plain: true,
       onPress: controls.openTerminal,
+    }))
+  }
+  if (sideChat) {
+    actions.push(Button({
+      key: "session-rail-open-side-chat",
+      label: SIDE_CHAT_LABEL,
+      plain: true,
+      onPress: () => sideChat.dispatch({ kind: "open" }),
     }))
   }
 
@@ -152,7 +171,7 @@ function renderOverview(
     const rows = sections.map(({ label, compact }) =>
       Text({ wrap: "truncate-middle", children: [`${label}  ${compact}`] }),
     )
-    return Box({ flexDirection: "column", children: [...rows, ...terminalRows, ...changesRows, ...contextRows] })
+    return Box({ flexDirection: "column", children: [...rows, ...actions, ...changesRows, ...contextRows] })
   }
 
   function section(label: string, detail: readonly string[], extra: readonly TerminalNode[] = []) {
@@ -162,7 +181,7 @@ function renderOverview(
     })
   }
   return Box({ flexDirection: "column", gap: 1, children: [
-    section(environment.label, environment.detail, terminalRows),
+    section(environment.label, environment.detail, actions),
     section(context.label, view ? [view.overview] : context.detail, contextRows),
     section(changes.label, changes.detail, changesRows),
   ] })
