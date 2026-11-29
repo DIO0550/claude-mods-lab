@@ -1,6 +1,6 @@
 import type { Elements } from "claude-code"
 import { DIRECTORY_PAGE_SIZE, type FileTabAction, type FileTabSnapshot } from "../../application/file-tab-state/file-tab-state.ts"
-import type { FileChanges, WorktreeEntry } from "../../domain/worktree-files/worktree-files.ts"
+import { FileChanges, type WorktreeEntry } from "../../domain/worktree-files/worktree-files.ts"
 import { oneLine } from "../rail-view/rail-view.ts"
 
 type Terminal = Pick<Elements["terminal"], "Box" | "Text" | "Button">
@@ -15,7 +15,7 @@ export function entryLabel(entry: WorktreeEntry, changes: FileChanges | null | u
   const name = oneLine(entry.name)
   const state = changes?.paths.get(entry.path)
   if (entry.kind === "dir") {
-    const marked = Boolean(state) || changes?.folders.has(entry.path)
+    const marked = changes && FileChanges.includesEntry(changes, entry)
     return `${expanded ? "▾" : "▸"} ${name}/${marked ? " [変更あり]" : ""}`
   }
   const change = state ? ` [${MARK[state]}]` : ""
@@ -63,7 +63,11 @@ function directoryRows(ui: Terminal, state: Ready, dispatch: FileTabControls["di
     return [Text({ children: [`${indent}このフォルダを読み取れません`] })]
   }
   if (directory.entries.length === 0) {
-    return [Text({ children: [`${indent}空のフォルダ`] })]
+    if (state.filter === "changed" && state.changes?.paths.get(path) === "untracked") {
+      return [Text({ children: [`${indent}未追跡の内訳は「すべて表示」へ`] })]
+    }
+    const message = state.filter === "changed" ? "表示できる変更項目はありません" : "空のフォルダ"
+    return [Text({ children: [`${indent}${message}`] })]
   }
 
   const rows: Node[] = []
@@ -101,13 +105,29 @@ function directoryRows(ui: Terminal, state: Ready, dispatch: FileTabControls["di
   return rows
 }
 
-export function renderFileTab(ui: Terminal, { snapshot, dispatch }: FileTabControls) {
+export function renderFileTab(ui: Terminal, { snapshot, dispatch }: FileTabControls, columns: number) {
   const { Box, Button, Text } = ui
   const reload = Button({ key: "session-rail-files-reload", label: "一覧を更新", plain: true, onPress: () => dispatch({ kind: "reload" }) })
   if (snapshot.kind !== "ready") {
     return Box({ flexDirection: "column", children: [Text({ children: [EMPTY_MESSAGE[snapshot.kind]] }), reload] })
   }
-  const rows: Node[] = [Text({ wrap: "truncate-middle", children: [oneLine(snapshot.root)] }), reload]
+  const actions: Node[] = [reload]
+  if (snapshot.changes) {
+    actions.push(Button({
+      key: "session-rail-files-filter",
+      label: snapshot.filter === "changed" ? "すべて表示" : "変更ありだけ表示",
+      plain: true,
+      onPress: () => dispatch({ kind: "toggle-filter", tree: snapshot.id }),
+    }))
+  }
+  const direction = columns < 30 ? "column" : "row"
+  const rows: Node[] = [
+    Text({ wrap: "truncate-middle", children: [oneLine(snapshot.root)] }),
+    Box({ flexDirection: direction, gap: direction === "row" ? 1 : 0, children: actions }),
+  ]
+  if (snapshot.filter === "changed" && snapshot.changes === undefined) {
+    rows.push(Text({ dimColor: true, children: ["Git の変更を取得中"] }))
+  }
   if (snapshot.changes === null) {
     rows.push(Text({ dimColor: true, children: ["Git の変更印を取得できません"] }))
   }

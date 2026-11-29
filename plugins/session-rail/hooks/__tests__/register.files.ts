@@ -8,6 +8,7 @@ const FILES = "session-rail-tab-files"
 const OVERVIEW = "session-rail-tab-overview"
 const SUBAGENTS = "session-rail-tab-subagents"
 const RELOAD = "session-rail-files-reload"
+const FILTER = "session-rail-files-filter"
 const entryKey = (path: string) => `session-rail-file-entry-${encodeURIComponent(path)}`
 
 function entry(name: string, kind: FsEntry["kind"] = "file", isLink = false): FsEntry {
@@ -49,7 +50,7 @@ function fileHarness() {
   }
 
   return {
-    ...rail, detects, listed, statuses, reads,
+    ...rail, detects, folders, listed, statuses, reads,
     async open() {
       await rail.fire("command.run", {})
       await setImmediate()
@@ -199,4 +200,135 @@ test("ファイルタブ以外を表示したままペインを閉じると閲�
 
   assert.ok((await rail.render("dock")).includes("▸ src/ [変更あり]"))
   assert.equal(rail.reads.length, 1)
+})
+
+test("変更ありだけに切り替え、開いていた変更ファイルを残す", async () => {
+  const rail = fileHarness()
+  await rail.open()
+  await rail.press(FILES)
+  assert.ok((await rail.render("dock")).includes("変更ありだけ表示"))
+  await rail.press(entryKey("src"))
+  const hiddenFile = await rail.buttonPress(entryKey("src/binary.dat"))
+  await rail.press(entryKey("src/index.ts"))
+
+  await rail.press(FILTER, "inline")
+  const filtered = await rail.render("inline")
+  assert.ok(filtered.includes("すべて表示"))
+  assert.ok(filtered.includes("▾ src/ [変更あり]"))
+  assert.ok(filtered.includes("  ▾ index.ts [M]"))
+  assert.ok(filtered.includes("    hello 日本語"))
+  assert.ok(!filtered.some((row) => /README|binary|nested|linked-dir/.test(row)))
+  await hiddenFile()
+  await setImmediate()
+  assert.deepEqual(rail.listed, [ROOT, CWD])
+  assert.deepEqual(rail.statuses, [ROOT])
+  assert.equal(rail.reads.length, 1)
+
+  await rail.press(OVERVIEW)
+  await rail.press(FILES)
+  const restored = await rail.render("dock")
+  assert.ok(restored.includes("すべて表示"))
+  assert.ok(restored.includes("    hello 日本語"))
+  assert.ok(!restored.includes("  · binary.dat"))
+  assert.equal(rail.reads.length, 2)
+
+  await rail.press(FILTER)
+  const all = await rail.render("dock")
+  assert.ok(all.includes("変更ありだけ表示"))
+  assert.ok(all.includes("· README.md"))
+  assert.ok(all.includes("  · binary.dat"))
+  assert.deepEqual(rail.listed, [ROOT, CWD, ROOT, CWD])
+})
+
+test("別タブから戻る際に Git の状態が取れなくても、全件表示でプレビューを読み直す", async () => {
+  const rail = fileHarness()
+  await rail.open()
+  await rail.press(FILES)
+  await rail.press(FILTER)
+  await rail.press(entryKey("src"))
+  await rail.press(entryKey("src/index.ts"))
+  assert.ok((await rail.render("dock")).includes("    hello 日本語"))
+  await rail.press(OVERVIEW)
+
+  rail.api.vcs.status = async () => { throw new Error("status unavailable") }
+  const read = rail.api.fs.read
+  rail.api.fs.read = async (path, options) => {
+    await read(path, options)
+    return { base64: Buffer.from("updated after return\n").toString("base64") }
+  }
+  await rail.press(FILES)
+
+  const view = await rail.render("inline")
+  assert.ok(view.includes("Git の変更印を取得できません"))
+  assert.ok(view.includes("· README.md"))
+  assert.ok(view.includes("▾ src/"))
+  assert.ok(view.includes("  ▾ index.ts"))
+  assert.ok(view.includes("    updated after return"))
+  assert.ok(!view.includes("    hello 日本語"))
+  assert.deepEqual(rail.listed, [ROOT, CWD, ROOT, CWD])
+  assert.deepEqual(rail.reads.map(({ path }) => path), [`${CWD}/index.ts`, `${CWD}/index.ts`])
+})
+
+test("変更なしと取得不可を区別し、取得できないときは全項目を閲覧できる", async () => {
+  const rail = fileHarness()
+  const status = Promise.withResolvers<VcsStatusResult>()
+  rail.api.vcs.status = () => status.promise
+  await rail.open()
+  await rail.press(FILES)
+  const pending = await rail.render("dock")
+  assert.ok(pending.includes("· README.md"))
+  assert.ok(!pending.includes("変更ありだけ表示"))
+
+  status.resolve({ changes: [], unpublished: 0 })
+  await setImmediate()
+  await rail.press(FILTER)
+  assert.ok((await rail.render("dock")).includes("表示できる変更項目はありません"))
+  rail.api.vcs.status = async () => ({ unknown: "unavailable" })
+  await rail.fire("turn.complete", {})
+  await setImmediate()
+
+  const unavailable = await rail.render("dock")
+  assert.ok(unavailable.includes("Git の変更印を取得できません"))
+  assert.ok(unavailable.includes("· README.md"))
+  assert.ok(!unavailable.some((row) => ["すべて表示", "表示できる変更項目はありません", "変更ありだけ表示"].includes(row)))
+  assert.deepEqual(rail.listed, [ROOT])
+})
+
+test("Git がまとめた未追跡フォルダを補い、取得できないときはフォルダの印を残す", async () => {
+  const rail = fileHarness()
+  const drafts = `${ROOT}/drafts [new]`
+  const folders = rail.folders.get(ROOT) ?? []
+  rail.folders.set(ROOT, [...folders, entry("drafts [new]", "dir")])
+  rail.folders.set(drafts, [entry("new file.txt"), entry("local.ignored")])
+  rail.api.vcs.status = async () => ({ changes: [{ path: "drafts [new]/", state: "untracked" }], unpublished: 0 })
+  const run = rail.api.process.run
+  let truncated = false
+  const requests: unknown[] = []
+  rail.api.process.run = async (args, options) => {
+    if (!args.includes("ls-files")) {
+      return run(args, options)
+    }
+    requests.push({ args, cwd: options.cwd })
+    return { exitCode: 0, stdout: "drafts [new]/new file.txt\0", stderr: "", isStdoutTruncated: truncated, isStderrTruncated: false }
+  }
+  await rail.open()
+  await rail.press(FILES)
+  assert.deepEqual(requests, [{
+    cwd: ROOT, args: ["git", "--no-optional-locks", "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", "drafts [new]"],
+  }])
+  await rail.press(FILTER)
+  assert.deepEqual(rail.listed, [ROOT])
+  await rail.press(entryKey("drafts [new]"))
+  const filtered = await rail.render("dock")
+  assert.ok(filtered.includes("  · new file.txt [?]"))
+  assert.ok(!filtered.some((line) => line.includes("local.ignored")))
+
+  truncated = true
+  await rail.fire("turn.complete", {})
+  await setImmediate()
+  const fallback = await rail.render("inline")
+  assert.ok(fallback.includes("▾ drafts [new]/ [変更あり]"))
+  assert.ok(fallback.includes("  未追跡の内訳は「すべて表示」へ"))
+  assert.ok(!fallback.some((line) => line.includes("new file.txt")))
+  assert.deepEqual(rail.listed, [ROOT, drafts])
 })

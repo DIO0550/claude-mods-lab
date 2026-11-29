@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { DIRECTORY_PAGE_SIZE, createFileTabState, type WorktreeFileSources } from "../file-tab-state.ts"
-import type { FilePreview, WorktreeEntry } from "../../../domain/worktree-files/worktree-files.ts"
+import { FileChanges, type FilePreview, type WorktreeEntry } from "../../../domain/worktree-files/worktree-files.ts"
 
 function fixture(files: Partial<WorktreeFileSources> = {}) {
   const state = createFileTabState()
@@ -192,4 +192,132 @@ test("同じ worktree 内の移動は閲覧位置を保ち、別セッション�
   await rail.refresh()
   assert.equal(rail.ready().root, root)
   assert.equal(rail.ready().preview, null)
+})
+
+test("変更ありだけをページに分け、変更が減ったときにページとプレビューを更新する", async () => {
+  const entries: WorktreeEntry[] = Array.from({ length: 45 }, (_, i) => {
+    const name = `file-${i}.txt`
+    return { name, path: name, kind: "file" }
+  })
+  const changed = entries.slice(23)
+  let changes = FileChanges.fromStatus(changed.map(({ path }) => ({ path, state: "modified" })))
+  let reads = 0
+  const rail = fixture({
+    directory: async () => {
+      reads += 1
+      return entries
+    },
+    fileChanges: async () => changes,
+  })
+  await rail.refresh()
+  const tree = rail.ready().id
+
+  await rail.state.dispatch({ kind: "page", tree, path: "", direction: 1 }, rail.ports)
+  await rail.state.dispatch({ kind: "toggle-filter", tree }, rail.ports)
+  assert.deepEqual(rail.ready().directories.get(""), { kind: "ready", entries: changed, offset: 0 })
+  await rail.state.dispatch({ kind: "page", tree, path: "", direction: 1 }, rail.ports)
+  const secondPage = rail.ready().directories.get("")
+  assert.ok(secondPage?.kind === "ready")
+  assert.equal(secondPage.offset, DIRECTORY_PAGE_SIZE)
+  await rail.select("file-43.txt")
+  assert.equal(rail.ready().preview?.path, "file-43.txt")
+
+  changes = FileChanges.fromStatus([{ path: "file-44.txt", state: "untracked" }])
+  await rail.refresh()
+  assert.equal(rail.ready().filter, "changed")
+  assert.deepEqual(rail.ready().directories.get(""), { kind: "ready", entries: changed.slice(-1), offset: 0 })
+  assert.equal(rail.ready().preview, null)
+  assert.equal(reads, 1)
+})
+
+test("別タブから戻る際に Git の状態が取れなければ、選択に合わせて全件表示のページを計算する", async () => {
+  const path = "src/z-selected.txt"
+  const rootEntries: WorktreeEntry[] = [
+    { kind: "dir", name: "archive", path: "archive" },
+    ...Array.from({ length: DIRECTORY_PAGE_SIZE }, (_, index) => {
+      const name = `folder-${index}`
+      return { kind: "dir", name, path: name } as const
+    }),
+    { kind: "dir", name: "src", path: "src" },
+  ]
+  const folderEntries: WorktreeEntry[] = [
+    { kind: "file", name: "a.txt", path: "src/a.txt" },
+    ...Array.from({ length: DIRECTORY_PAGE_SIZE }, (_, index) => {
+      const name = `note-${index}.txt`
+      return { kind: "file", name, path: `src/${name}` } as const
+    }),
+    { kind: "file", name: "z-selected.txt", path },
+  ]
+  let changes: FileChanges | null = FileChanges.fromStatus([
+    { path: "archive/a.txt", state: "modified" },
+    { path: "src/a.txt", state: "modified" },
+    { path, state: "modified" },
+  ])
+  const rail = fixture({
+    directory: async (_root, folder) => folder === "" ? rootEntries : folderEntries,
+    fileChanges: async () => changes,
+  })
+  await rail.refresh()
+  await rail.state.dispatch({ kind: "toggle-filter", tree: rail.ready().id }, rail.ports)
+  await rail.select("src")
+  await rail.select(path)
+  assert.equal(rail.ready().preview?.path, path)
+  rail.state.suspend()
+  changes = null
+  await rail.refresh()
+
+  const resumed = rail.ready()
+  assert.equal(resumed.filter, "all")
+  assert.deepEqual(resumed.directories.get(""), { kind: "ready", entries: rootEntries, offset: DIRECTORY_PAGE_SIZE })
+  assert.deepEqual(resumed.directories.get("src"), { kind: "ready", entries: folderEntries, offset: DIRECTORY_PAGE_SIZE })
+  assert.equal(resumed.preview?.path, path)
+})
+
+test("選択がなくても前に見ていた行を含む全件表示のページへ戻れる", async () => {
+  const entries: WorktreeEntry[] = Array.from({ length: DIRECTORY_PAGE_SIZE + 1 }, (_, index) => {
+    const name = `file-${index}.txt`
+    return { kind: "file", name, path: name }
+  })
+  const changed = entries.at(-1)!
+  let changes: FileChanges | null = FileChanges.fromStatus([{ path: changed.path, state: "modified" }])
+  const rail = fixture({ directory: async () => entries, fileChanges: async () => changes })
+  await rail.refresh()
+  await rail.state.dispatch({ kind: "toggle-filter", tree: rail.ready().id }, rail.ports)
+  assert.deepEqual(rail.ready().directories.get(""), { kind: "ready", entries: [changed], offset: 0 })
+  rail.state.suspend()
+  changes = null
+  await rail.refresh()
+
+  assert.deepEqual(rail.ready().directories.get(""), { kind: "ready", entries, offset: DIRECTORY_PAGE_SIZE })
+  assert.equal(rail.ready().preview, null)
+})
+
+test("復元中にタブを切り替え直しても、絞り込みと選択を引き継ぐ", async () => {
+  const changes = FileChanges.fromStatus([{ path: "index.ts", state: "modified" }])
+  const waiting = Promise.withResolvers<FileChanges>()
+  const started = Promise.withResolvers<void>()
+  let calls = 0
+  const rail = fixture({
+    async fileChanges() {
+      calls += 1
+      if (calls === 2) {
+        started.resolve()
+        return waiting.promise
+      }
+      return changes
+    },
+  })
+  await rail.refresh()
+  await rail.state.dispatch({ kind: "toggle-filter", tree: rail.ready().id }, rail.ports)
+  await rail.select("index.ts")
+  rail.state.suspend()
+  const older = rail.refresh()
+  await started.promise
+  rail.state.suspend()
+  await rail.refresh()
+  waiting.resolve(FileChanges.fromStatus([]))
+  await older
+
+  assert.equal(rail.ready().filter, "changed")
+  assert.equal(rail.ready().preview?.path, "index.ts")
 })

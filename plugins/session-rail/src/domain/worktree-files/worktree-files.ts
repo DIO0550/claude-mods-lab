@@ -45,6 +45,9 @@ export const FileChanges = {
     }
     return { paths, folders }
   },
+  includesEntry(changes: FileChanges, entry: WorktreeEntry): boolean {
+    return changes.paths.has(entry.path) || (entry.kind === "dir" && changes.folders.has(entry.path))
+  },
 }
 
 export type FilePreview = { kind: "text"; lines: readonly string[]; truncated: boolean } | { kind: "not-text" }
