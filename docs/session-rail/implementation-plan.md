@@ -5,7 +5,7 @@ Claude Code CLI で会話を続けながら、現在セッションの環境・�
 ## 範囲
 
 - **実装済み**: `/rail` の開閉と `dock` / `inline` 配置、「概要」タブ（環境・コンテキスト使用量と内訳・ローカル差分・`/diff` 起動・PR と CI・tmux でのターミナル起動・サイドチャット）、「サブエージェント」タブ、「ファイル」タブ（閲覧・プレビュー・変更フィルタ・閲覧位置復元）、「タスク」タブ
-- **今後の検討**: 左右同時常駐（現行 Mods API に左ペイン指定がないため、必要になったら tmux 等の外側 UI で別途検討）
+- **今後の検討**: [左右同時表示](#左右同時表示の検討)。Mod 単体では左右に分けられない。3 カラムが必要な場面では、まず tmux で配置を試す。
 - **対象外**: Claude Desktop 本体の変更、別セッションへの切り替え、埋め込みブラウザ／ターミナル、自前エディタ
 
 ## 構成
@@ -116,10 +116,42 @@ Claude Code 2.1.332（Linux 擬似端末）で、メインとは別の Git workt
 
 同じ 3 条件で、Claude Code に無害な待機用シェルをバックグラウンド実行させた。応答終了後にタスク名と「実行中」を表示し、シェルの終了通知に続く応答が終わると一覧から消えることを確認した。モデル応答はローカルのテストサーバーから返した。
 
+## 左右同時表示の検討
+
+**Mod 単体では左に探索、右に概要を常駐させられない。** 端末の Mods API には左右を指定する引数がなく、別 ID で複数のペインを開いても、Claude Code は同じ場所のタブとして扱う。現行の `/rail` のタブ構成は維持する。
+
+### 複数ペインの確認結果
+
+Claude Code 2.1.332 を Linux の擬似端末で動かし、検証用 Mod のコマンドから別 ID のペインを 2 つ開いた。どの条件でも `$.ui.panes()` は 2 件を配置済み（`isPlaced`）と返したが、表示中（`isShown`）は 1 件だけだった。手前を閉じると、もう一方の内容が同じ場所に現れた。
+
+| 表示モード | Claude Code が受け取る端末幅 | 表示場所 |
+| --- | ---: | --- |
+| fullscreen | 110、127、158 列 | 右（`dock`） |
+| fullscreen | 82、109 列 | 入力欄上（`inline`） |
+| classic | 158 列 | 入力欄上（`inline`） |
+
+開いたまま 127 列から 109 列に縮めると入力欄上へ移り、110 列に戻すと右に戻った。この境目は今回のバージョンで確認したもので、Mod がユーザー操作なしにペインを開くときの条件とは別。
+
+### tmux で配置だけを試す
+
+tmux には左側にペインを作る指定がある。左は別の端末、中央と右は同じ Claude Code 画面とし、右側は既存の `/rail` を使う。表示の広さを確かめるだけなら、左に仮のシェルを開けばよい。
+
+tmux のペインが 1 つだけの作業用ウィンドウで、リポジトリのルートから実行する。
+
+```sh
+tmux split-window -h -b -d -l 30 -t "$TMUX_PANE"
+claude --plugin-dir ./plugins/session-rail --settings '{"tui":"fullscreen"}'
+```
+
+元のペインで `/rail` を開き、右に表示されるか確認する。例では左が 30 列なので、境界 1 列も引くと、全体が 141 列のとき Claude Code 側には 110 列残る。試し終えたら左のシェルだけを `exit` で閉じる。今回の Linux 検証環境では tmux 用ソケットを作成できず、分割後のフォーカスや表示は未確認。
+
+左にファイルを並べるだけなら worktree の情報で試せる。サブエージェントも載せる場合は、同じ worktree でも別の Claude セッションが存在し得るため、worktree のパスだけでは関連付けない。元の Mod からセッション ID に結びつけた必要最小限の状態を渡す方法を、対象を決めてから設計する。別の Claude Code を起動して状態を代用する案は採らない。
+
 ## 参考
 
 - [Claude Code Mods 作成ガイド](https://code.claude.com/docs/en/plugins/mods/create)
 - [Mods UI ガイド](https://code.claude.com/docs/en/plugins/mods/interface)
+- [tmux のペイン分割](https://man.openbsd.org/tmux#split-window)
 - [Mods API リファレンス](https://code.claude.com/docs/en/plugins/mods/reference)
 - [応答終了時の Stop フック](https://code.claude.com/docs/en/hooks#stop-input)
 - [公開型定義 (`claude-code.d.ts`)](https://github.com/anthropics/claude-code/blob/main/mods/types/claude-code.d.ts)
