@@ -14,7 +14,7 @@ type ContextView = ReturnType<typeof presentContextBreakdown>
 type ContextControls = { snapshot: ContextBreakdownSnapshot; dispatch(action: ContextAction): void }
 type ChangesControls = { pullRequest: PullRequestSnapshot; openLocalDiff?: () => Promise<void> }
 type PaneLayout = { placement: "dock" | "inline"; columns: number }
-type OverviewControls = { context?: ContextControls; changes?: ChangesControls }
+type OverviewControls = { context?: ContextControls; changes?: ChangesControls; openTerminal?: () => Promise<void> }
 type RailControls = OverviewControls & {
   tabs: { active: RailTab; select(tab: RailTab): void; subagents: SubagentTabControls; files: FileTabControls }
 }
@@ -131,19 +131,28 @@ function renderOverview(
   snapshot: RailSnapshot,
   controls?: OverviewControls,
 ) {
-  const { Box, Text } = ui
+  const { Box, Button, Text } = ui
   const [environment, context, changes] = presentRail(snapshot)
   const contextControls = controls?.context
   const view = contextControls?.snapshot.kind === "ready" ? presentContextBreakdown(contextControls.snapshot, columns) : null
   const contextRows = renderContextControls(ui, contextControls, view)
   const changesRows = renderChangesControls(ui, controls?.changes, placement)
+  const terminalRows: TerminalNode[] = []
+  if (controls?.openTerminal) {
+    terminalRows.push(Button({
+      key: "session-rail-open-terminal",
+      label: "ターミナルを下に開く (tmux)",
+      plain: true,
+      onPress: controls.openTerminal,
+    }))
+  }
 
   if (placement !== "dock") {
     const sections = [environment, { ...context, compact: view?.overview ?? context.compact }, changes]
     const rows = sections.map(({ label, compact }) =>
       Text({ wrap: "truncate-middle", children: [`${label}  ${compact}`] }),
     )
-    return Box({ flexDirection: "column", children: [...rows, ...changesRows, ...contextRows] })
+    return Box({ flexDirection: "column", children: [...rows, ...terminalRows, ...changesRows, ...contextRows] })
   }
 
   function section(label: string, detail: readonly string[], extra: readonly TerminalNode[] = []) {
@@ -153,7 +162,7 @@ function renderOverview(
     })
   }
   return Box({ flexDirection: "column", gap: 1, children: [
-    section(environment.label, environment.detail),
+    section(environment.label, environment.detail, terminalRows),
     section(context.label, view ? [view.overview] : context.detail, contextRows),
     section(changes.label, changes.detail, changesRows),
   ] })

@@ -76,6 +76,11 @@ function createApi(openResult: UiOpenResult) {
         return sessionState.agents
       },
     },
+    env: {
+      async get(_name: string): Promise<string | undefined> {
+        return undefined
+      },
+    },
     fs: {
       async stat(_path: string, _options?: FsStatOptions): Promise<FsStat> {
         throw new Error("stat unavailable")
