@@ -1,8 +1,10 @@
 import type { EngineInterface, On } from "claude-code"
+import type { FileTabAction } from "../src/application/file-tab-state/file-tab-state.ts"
 import { createRailSummaryState, type RailEvent, type RailTab } from "../src/application/rail-summary-state/rail-summary-state.ts"
 import type { SubagentAction } from "../src/application/subagent-list-state/subagent-list-state.ts"
 import { SessionEvent, TurnOrigin } from "../src/domain/session-event.ts"
 import { createSummarySources } from "../src/infrastructure/claude-code/summary-sources.ts"
+import { createWorktreeFileSources } from "../src/infrastructure/claude-code/worktree-file-sources.ts"
 import { renderRailPane } from "../src/presentation/render-rail-pane.ts"
 
 const COMMAND = "rail"
@@ -28,6 +30,7 @@ function dispatch($: EngineInterface, state: RailState, event: RailEvent): void 
   // データの取得不可は各セクションで扱う。UI の切断で会話を止めない。
   void state.dispatch(event, {
     sources: createSummarySources($),
+    files: createWorktreeFileSources($),
     isPanePlaced: () => isRailPlaced($),
     redraw: () => $.ui.invalidate("ui.render"),
   }).catch(() => {})
@@ -122,6 +125,10 @@ export function register(on: On): void {
       subagents: {
         snapshot: state.subagents(),
         dispatch: (action: SubagentAction) => dispatch($, state, { kind: "subagent-control", pane, action }),
+      },
+      files: {
+        snapshot: state.files(),
+        dispatch: (action: FileTabAction) => dispatch($, state, { kind: "file-control", pane, action }),
       },
     }
     if (snapshot.kind !== "ready") {

@@ -1,6 +1,7 @@
 import type { SessionEvent } from "../../domain/session-event.ts"
 import { SessionScope, type RailSummary } from "../../domain/session-summary.ts"
 import { createContextBreakdownState, type ContextAction } from "../context-breakdown-state/context-breakdown-state.ts"
+import { createFileTabState, type FileTabAction, type WorktreeFileSources } from "../file-tab-state/file-tab-state.ts"
 import { createPullRequestState } from "../pull-request-state/pull-request-state.ts"
 import { readRailSummary, readScope, type SummarySources } from "../read-rail-summary/read-rail-summary.ts"
 import { createSubagentListState, type SubagentAction } from "../subagent-list-state/subagent-list-state.ts"
@@ -9,7 +10,7 @@ export type RailSnapshot =
   | { kind: "pending" }
   | { kind: "ready"; summary: RailSummary }
 
-export type RailTab = "overview" | "subagents"
+export type RailTab = "overview" | "subagents" | "files"
 
 type PaneOpening = { readonly kind: "pane-opening" }
 
@@ -19,11 +20,13 @@ type PaneEvent =
   | { kind: "context-control"; pane: PaneOpening; scope: SessionScope; action: ContextAction }
   | { kind: "tab-selected"; pane: PaneOpening; tab: RailTab }
   | { kind: "subagent-control"; pane: PaneOpening; action: SubagentAction }
+  | { kind: "file-control"; pane: PaneOpening; action: FileTabAction }
 
 export type RailEvent = SessionEvent | PaneEvent
 
 type RailPorts = {
   sources: SummarySources
+  files: WorktreeFileSources
   isPanePlaced(): Promise<boolean>
   redraw(): void
 }
@@ -34,6 +37,7 @@ export function createRailSummaryState() {
   const context = createContextBreakdownState()
   const pullRequest = createPullRequestState()
   const subagents = createSubagentListState()
+  const files = createFileTabState()
   // 配置と取得は別々に完了する。ターン終了で配置待ちの操作を取り消さない。
   let pane: PaneOpening | undefined
   let paneOpening: PaneOpening | undefined
@@ -48,6 +52,7 @@ export function createRailSummaryState() {
     context.collapse()
     pullRequest.clear()
     subagents.clear()
+    files.clear()
   }
 
   function beginOpening(): PaneOpening {
@@ -99,14 +104,17 @@ export function createRailSummaryState() {
     }
   }
 
-  async function refreshVisibleSubagents(ports: RailPorts): Promise<void> {
+  async function refreshVisible(ports: RailPorts, visible: "subagents" | "files"): Promise<void> {
     const active = pane
-    if (!active || tab !== "subagents") {
+    if (!active || tab !== visible) {
       return
     }
     const placed = await ports.isPanePlaced()
-    if (!placed || pane !== active || tab !== "subagents") {
+    if (!placed || pane !== active || tab !== visible) {
       return
+    }
+    if (visible === "files") {
+      return files.refresh(ports)
     }
     return subagents.refresh(ports)
   }
@@ -136,9 +144,14 @@ export function createRailSummaryState() {
         }
         tab = event.tab
         if (tab === "subagents") {
+          files.clear()
           return subagents.refresh(ports)
         }
         subagents.clear()
+        if (tab === "files") {
+          return files.dispatch({ kind: "reload" }, ports)
+        }
+        files.clear()
         if (snapshot.kind === "ready" && context.snapshot().kind !== "collapsed") {
           return context.refresh(snapshot.summary.scope, ports)
         }
@@ -149,26 +162,31 @@ export function createRailSummaryState() {
           return
         }
         return subagents.dispatch(event.action, ports)
+      case "file-control":
+        if (event.pane !== pane || tab !== "files") {
+          return
+        }
+        return files.dispatch(event.action, ports)
       case "session-ended":
         clear()
         ports.redraw()
         return
       case "turn-started":
         if (event.origin.kind === "subagent") {
-          return refreshVisibleSubagents(ports)
+          return refreshVisible(ports, "subagents")
         }
         return
       case "turn-completed":
         if (event.origin.kind !== "main") {
-          return refreshVisibleSubagents(ports)
+          return refreshVisible(ports, "subagents")
         }
-        await Promise.all([refresh(ports, "main-turn-completed"), refreshVisibleSubagents(ports)])
+        await Promise.all([refresh(ports, "main-turn-completed"), refreshVisible(ports, "subagents"), refreshVisible(ports, "files")])
         return
     }
   }
 
   return {
     beginOpening, dispatch, snapshot: () => snapshot, pane: () => pane, tab: () => tab,
-    context: context.snapshot, pullRequest: pullRequest.snapshot, subagents: subagents.snapshot,
+    context: context.snapshot, pullRequest: pullRequest.snapshot, subagents: subagents.snapshot, files: files.snapshot,
   }
 }

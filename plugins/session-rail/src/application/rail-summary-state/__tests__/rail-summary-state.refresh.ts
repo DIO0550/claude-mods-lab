@@ -9,6 +9,7 @@ test("配置を確認している間にペインが閉じたら、許可が遅�
   let reads = 0
   let changes = 0
   const pending = state.dispatch(mainTurn, {
+    ...railPorts,
     sources: {
       ...railPorts.sources,
       sessionId: async () => {

@@ -15,6 +15,12 @@ export const mainTurn = { kind: "turn-completed", origin: { kind: "main" } } as 
 
 export const railPorts = {
   sources,
+  files: {
+    worktreeRoot: async () => null,
+    directory: async () => [],
+    preview: async () => ({ kind: "not-text" } as const),
+    fileChanges: async () => null,
+  },
   isPanePlaced: async () => true,
   redraw: () => {},
 }
