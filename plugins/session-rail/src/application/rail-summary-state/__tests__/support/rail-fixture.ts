@@ -23,5 +23,6 @@ export const railPorts = {
   },
   isPanePlaced: async () => true,
   terminalAvailable: async () => false,
+  sendSideQuestion: async () => {},
   redraw: () => {},
 }

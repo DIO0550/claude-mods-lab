@@ -1,9 +1,11 @@
 import type { SessionEvent } from "../../domain/session-event.ts"
 import { SessionScope, type RailSummary } from "../../domain/session-summary.ts"
+import type { SideQuestion } from "../../domain/side-question.ts"
 import { createContextBreakdownState, type ContextAction } from "../context-breakdown-state/context-breakdown-state.ts"
 import { createFileTabState, type FileTabAction, type WorktreeFileSources } from "../file-tab-state/file-tab-state.ts"
 import { createPullRequestState } from "../pull-request-state/pull-request-state.ts"
 import { readRailSummary, readScope, type SummarySources } from "../read-rail-summary/read-rail-summary.ts"
+import { createSideChatState, type SideChatAction } from "../side-chat-state/side-chat-state.ts"
 import { createSubagentListState, type SubagentAction } from "../subagent-list-state/subagent-list-state.ts"
 
 export type RailSnapshot =
@@ -21,6 +23,7 @@ type PaneEvent =
   | { kind: "tab-selected"; pane: PaneOpening; tab: RailTab }
   | { kind: "subagent-control"; pane: PaneOpening; action: SubagentAction }
   | { kind: "file-control"; pane: PaneOpening; action: FileTabAction }
+  | { kind: "side-chat-control"; pane: PaneOpening; action: SideChatAction }
 
 export type RailEvent = SessionEvent | PaneEvent
 
@@ -29,6 +32,7 @@ type RailPorts = {
   files: WorktreeFileSources
   isPanePlaced(): Promise<boolean>
   terminalAvailable(): Promise<boolean>
+  sendSideQuestion(question: SideQuestion): Promise<void>
   redraw(): void
 }
 
@@ -39,6 +43,7 @@ export function createRailSummaryState() {
   const pullRequest = createPullRequestState()
   const subagents = createSubagentListState()
   const files = createFileTabState()
+  const sideChat = createSideChatState()
   // 配置と取得は別々に完了する。ターン終了で配置待ちの操作を取り消さない。
   let pane: PaneOpening | undefined
   let paneOpening: PaneOpening | undefined
@@ -56,6 +61,7 @@ export function createRailSummaryState() {
     pullRequest.clear()
     subagents.clear()
     files.clear()
+    sideChat.clear()
   }
 
   function beginOpening(): PaneOpening {
@@ -182,6 +188,11 @@ export function createRailSummaryState() {
           return
         }
         return files.dispatch(event.action, ports)
+      case "side-chat-control":
+        if (event.pane !== pane || tab !== "overview") {
+          return
+        }
+        return sideChat.dispatch(event.action, ports)
       case "session-ended":
         clear()
         ports.redraw()
@@ -203,6 +214,7 @@ export function createRailSummaryState() {
   return {
     beginOpening, dispatch, snapshot: () => snapshot, pane: () => pane, tab: () => tab,
     context: context.snapshot, pullRequest: pullRequest.snapshot, subagents: subagents.snapshot, files: files.snapshot,
+    sideChat: sideChat.snapshot,
     canOpenTerminal: () => canOpenTerminal,
   }
 }

@@ -93,7 +93,7 @@ test("差分ボタンは /diff を呼び、起動できないときは手動実�
   const rail = harness()
   await open(rail)
   await (await rail.buttonPress(DIFF))()
-  assert.deepEqual(rail.api.commandRuns, ["diff"])
+  assert.deepEqual(rail.api.commandRuns, [{ command: "diff" }])
   assert.deepEqual(rail.api.toasts, [])
 
   rail.api.command.run = async () => { throw new Error("not supported") }
