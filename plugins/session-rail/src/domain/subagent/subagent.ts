@@ -35,8 +35,8 @@ function readStatus(status: string): SubagentStatus {
 
 export const Subagent = {
   fromObservation(observation: Observation): Subagent | null {
-    const { id } = observation
-    if (!id.trim()) {
+    const id = observation.id.trim()
+    if (!id) {
       return null
     }
     const type = observation.type.trim() || null

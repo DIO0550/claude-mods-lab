@@ -18,3 +18,9 @@ test("無名なら種別を使い、同じタスク文や未知の状態を重�
   assert.equal(Subagent.fromObservation({ ...observation, id: " " }), null)
   assert.equal(Subagent.fromObservation({ ...observation, type: " " })?.name, "agent-b")
 })
+
+test("ID の前後の空白を除き、名前の代替にも正規化済みの値を使う", () => {
+  const agent = Subagent.fromObservation({ id: " \tagent-c \n", type: "", description: "調査", status: "running" })
+  assert.equal(agent?.id, "agent-c")
+  assert.equal(agent?.name, "agent-c")
+})

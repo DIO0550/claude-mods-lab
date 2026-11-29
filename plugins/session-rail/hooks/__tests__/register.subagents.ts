@@ -31,7 +31,7 @@ async function press(rail: Rail, key: string, placement: "dock" | "inline" = "do
 test("タブを選んだときだけ取得し、行の展開で会話や入力先を変えない", async () => {
   const rail = harness()
   rail.api.sessionState.agents = [
-    agent("a", { name: "レビュー係" }),
+    agent(" \ta \n", { name: "レビュー係" }),
     agent("b", { status: "waiting", label: "レポートを待っています" }),
     agent("team", { name: "team-only", kind: "in_process_teammate" }),
   ]
