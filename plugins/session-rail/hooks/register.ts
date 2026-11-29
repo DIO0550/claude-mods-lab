@@ -4,6 +4,7 @@ import { createRailSummaryState, type RailEvent, type RailTab } from "../src/app
 import type { SubagentAction } from "../src/application/subagent-list-state/subagent-list-state.ts"
 import { SessionEvent, TurnOrigin } from "../src/domain/session-event.ts"
 import { createSummarySources } from "../src/infrastructure/claude-code/summary-sources.ts"
+import { createTmuxTerminal } from "../src/infrastructure/claude-code/tmux-terminal.ts"
 import { createWorktreeFileSources } from "../src/infrastructure/claude-code/worktree-file-sources.ts"
 import { renderRailPane } from "../src/presentation/render-rail-pane.ts"
 
@@ -26,12 +27,29 @@ async function openLocalDiff($: EngineInterface): Promise<void> {
   }
 }
 
+async function openWorkspaceTerminal($: EngineInterface, isCurrent: () => boolean): Promise<void> {
+  if (!isCurrent()) {
+    return
+  }
+  const cwd = await $.session.cwd().catch(() => null)
+  if (!isCurrent()) {
+    return
+  }
+  if (cwd && await createTmuxTerminal($).open(cwd)) {
+    return
+  }
+  if (isCurrent()) {
+    $.ui.toast("tmux のペインを開けませんでした。")
+  }
+}
+
 function dispatch($: EngineInterface, state: RailState, event: RailEvent): void {
   // データの取得不可は各セクションで扱う。UI の切断で会話を止めない。
   void state.dispatch(event, {
     sources: createSummarySources($),
     files: createWorktreeFileSources($),
     isPanePlaced: () => isRailPlaced($),
+    terminalAvailable: createTmuxTerminal($).available,
     redraw: () => $.ui.invalidate("ui.render"),
   }).catch(() => {})
 }
@@ -131,12 +149,15 @@ export function register(on: On): void {
         dispatch: (action: FileTabAction) => dispatch($, state, { kind: "file-control", pane, action }),
       },
     }
+    const isCurrentOverview = () => state.pane() === pane && state.tab() === "overview"
+    const openTerminal = state.canOpenTerminal() ? () => openWorkspaceTerminal($, isCurrentOverview) : undefined
+    const overview = { tabs, openTerminal }
     if (snapshot.kind !== "ready") {
-      return renderRailPane(ui, layout, snapshot, { tabs })
+      return renderRailPane(ui, layout, snapshot, overview)
     }
     const { scope, worktree } = snapshot.summary
     return renderRailPane(ui, layout, snapshot, {
-      tabs,
+      ...overview,
       context: {
         snapshot: state.context(),
         dispatch: (action) => dispatch($, state, { kind: "context-control", pane, scope, action }),

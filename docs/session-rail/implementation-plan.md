@@ -4,8 +4,8 @@ Claude Code CLI で会話を続けながら、現在セッションの環境・�
 
 ## 範囲
 
-- **実装済み**: `/rail` の開閉と `dock` / `inline` 配置、「概要」タブ（環境・コンテキスト使用量と内訳・ローカル差分・`/diff` 起動・PR と CI）、「サブエージェント」タブ、「ファイル」タブ（閲覧・プレビュー・変更フィルタ・閲覧位置復元）
-- **未実装・今後**: ターミナル起動（tmux）、サイドチャット（`/btw`）、バックグラウンドタスク（`/tasks`）、左右同時常駐（現行 Mods API に左ペイン指定がないため、必要になったら tmux 等の外側 UI で別途検討）
+- **実装済み**: `/rail` の開閉と `dock` / `inline` 配置、「概要」タブ（環境・コンテキスト使用量と内訳・ローカル差分・`/diff` 起動・PR と CI・tmux でのターミナル起動）、「サブエージェント」タブ、「ファイル」タブ（閲覧・プレビュー・変更フィルタ・閲覧位置復元）
+- **未実装・今後**: サイドチャット（`/btw`）、バックグラウンドタスク（`/tasks`）、左右同時常駐（現行 Mods API に左ペイン指定がないため、必要になったら tmux 等の外側 UI で別途検討）
 - **対象外**: Claude Desktop 本体の変更、別セッションへの切り替え、埋め込みブラウザ／ターミナル、自前エディタ
 
 ## 構成
@@ -17,7 +17,7 @@ Claude Code CLI で会話を続けながら、現在セッションの環境・�
 | `plugins/session-rail/hooks/register.ts` | ホストのイベント登録と各層の接続 |
 | `plugins/session-rail/src/domain/` | セッションイベント、コンテキスト使用量・内訳、worktree、ローカル差分、PR、サブエージェント、ファイルの型と判断ロジック |
 | `plugins/session-rail/src/application/` | 状態管理とデータ取得の制御（`SummarySources` などの抽象ポート経由で取得） |
-| `plugins/session-rail/src/infrastructure/claude-code/` | Claude Code API との接続 |
+| `plugins/session-rail/src/infrastructure/claude-code/` | Claude Code API・tmux ターミナルとの接続 |
 | `plugins/session-rail/src/infrastructure/git/` | worktree 検出と Git コマンド出力の解析 |
 | `plugins/session-rail/src/infrastructure/github/` | `gh` 経由の PR / CI 取得 |
 | `plugins/session-rail/src/presentation/` | `dock` / `inline` それぞれの表示組み立て |
@@ -58,6 +58,9 @@ stateDiagram-v2
 
 - **環境**
   - `$.session.cwd()` から実際の Git worktree を検出する（メインのチェックアウトには置き換えない）。detached HEAD のコミット ID 短縮は表示層で行う。
+- **ターミナル（tmux）**
+  - `/rail` を開いたときに起動元の tmux ペインを確認し、利用できる場合のみ概要に「ターミナルを下に開く (tmux)」を表示する。
+  - ボタンを押した時点の作業フォルダで元のペインの下にシェルを分割起動し、アクティブなペインは元のまま維持する。別サーバーへの接続や入力欄へのコマンド書き込みはしない。
 - **ローカル差分**
   - 現在の worktree で `HEAD` との差分行数を集計し、未追跡ファイルは件数を分ける。バイナリなど行数が出ない変更は推測しない。
   - ローカル差分と PR 差分は別々に扱う。コミットするとローカル差分だけが変わり、PR 側は再取得で更新する。
