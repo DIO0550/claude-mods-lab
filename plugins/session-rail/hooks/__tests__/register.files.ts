@@ -5,6 +5,8 @@ import type { FsEntry, VcsStatusResult } from "claude-code"
 import { CWD, ROOT, harness } from "./support/rail-harness.ts"
 
 const FILES = "session-rail-tab-files"
+const OVERVIEW = "session-rail-tab-overview"
+const SUBAGENTS = "session-rail-tab-subagents"
 const RELOAD = "session-rail-files-reload"
 const entryKey = (path: string) => `session-rail-file-entry-${encodeURIComponent(path)}`
 
@@ -145,10 +147,56 @@ test("メインターンで展開を保って変更印だけ更新し、タブ�
   assert.deepEqual(rail.listed, [ROOT, CWD])
   assert.deepEqual(rail.detects, [CWD, CWD])
 
-  await rail.press("session-rail-tab-overview")
+  await rail.press(OVERVIEW)
   await rail.fire("turn.complete", {})
   await setImmediate()
   assert.deepEqual(rail.detects, [CWD, CWD])
+  assert.deepEqual(rail.listed, [ROOT, CWD])
   await rail.press(FILES)
-  assert.deepEqual(rail.listed, [ROOT, CWD, ROOT])
+  assert.deepEqual(rail.listed, [ROOT, CWD, ROOT, CWD])
+  assert.ok((await rail.render("dock")).includes("  · index.ts [?]"))
+})
+
+test("別のタブから戻っても開いていたフォルダとファイルを最新の内容で表示する", async () => {
+  const rail = fileHarness()
+  await rail.open()
+  await rail.press(FILES)
+  await rail.press(entryKey("src"))
+  await rail.press(entryKey("src/index.ts"))
+  assert.ok((await rail.render("dock")).includes("    hello 日本語"))
+  await rail.press(OVERVIEW)
+  await rail.press(SUBAGENTS)
+  const read = rail.api.fs.read
+  rail.api.fs.read = async (path, options) => {
+    await read(path, options)
+    return { base64: Buffer.from("updated preview\n").toString("base64") }
+  }
+
+  await rail.press(FILES)
+  const resumed = await rail.render("inline")
+  assert.ok(resumed.includes("▾ src/ [変更あり]"))
+  assert.ok(resumed.includes("  ▾ index.ts [M]"))
+  assert.ok(resumed.includes("    updated preview"))
+  assert.ok(!resumed.includes("    hello 日本語"))
+  assert.deepEqual(rail.listed, [ROOT, CWD, ROOT, CWD])
+  assert.deepEqual(rail.reads.map(({ path }) => path), [`${CWD}/index.ts`, `${CWD}/index.ts`])
+
+  await rail.press(RELOAD)
+  assert.ok((await rail.render("dock")).includes("▸ src/ [変更あり]"))
+  assert.equal(rail.reads.length, 2)
+})
+
+test("ファイルタブ以外を表示したままペインを閉じると閲覧位置を引き継がない", async () => {
+  const rail = fileHarness()
+  await rail.open()
+  await rail.press(FILES)
+  await rail.press(entryKey("src"))
+  await rail.press(entryKey("src/index.ts"))
+  await rail.press(OVERVIEW)
+  await rail.open()
+  await rail.open()
+  await rail.press(FILES)
+
+  assert.ok((await rail.render("dock")).includes("▸ src/ [変更あり]"))
+  assert.equal(rail.reads.length, 1)
 })
