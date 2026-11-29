@@ -142,16 +142,18 @@ export function createRailSummaryState() {
         if (event.pane !== pane || tab === event.tab) {
           return
         }
+        if (tab === "files") {
+          files.suspend()
+        }
         tab = event.tab
         if (tab === "subagents") {
-          files.clear()
           return subagents.refresh(ports)
         }
         subagents.clear()
         if (tab === "files") {
-          return files.dispatch({ kind: "reload" }, ports)
+          ports.redraw()
+          return files.refresh(ports)
         }
-        files.clear()
         if (snapshot.kind === "ready" && context.snapshot().kind !== "collapsed") {
           return context.refresh(snapshot.summary.scope, ports)
         }

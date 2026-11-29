@@ -107,3 +107,89 @@ test("ページ切り替えは選択を閉じ、表示している行だけを�
   assert.equal(rail.ready().preview?.path, last)
   assert.equal(reads, 1)
 })
+
+test("戻ったときにページと選択を復元し、消えたファイルの本文は読み直さない", async () => {
+  const entries = Array.from({ length: DIRECTORY_PAGE_SIZE + 1 }, (_, i) => {
+    const name = `file-${i}.txt`
+    return { name, path: name, kind: "file" } as const
+  })
+  const previews: string[] = []
+  const rail = fixture({
+    directory: async () => entries.slice(),
+    preview: async (_root, path) => {
+      previews.push(path)
+      return { kind: "text", lines: [path], truncated: false }
+    },
+  })
+  await rail.refresh()
+  const before = rail.ready().id
+  await rail.state.dispatch({ kind: "page", tree: before, path: "", direction: 1 }, rail.ports)
+  const name = entries.at(-1)!.path
+  await rail.select(name)
+  rail.state.suspend()
+  assert.equal(rail.state.snapshot().kind, "loading")
+  await rail.refresh()
+
+  const restored = rail.ready()
+  assert.notEqual(restored.id, before)
+  assert.deepEqual(restored.directories.get(""), { kind: "ready", entries, offset: DIRECTORY_PAGE_SIZE })
+  assert.equal(restored.preview?.path, name)
+  assert.deepEqual(previews, [name, name])
+
+  rail.state.suspend()
+  entries.pop()
+  await rail.refresh()
+  assert.deepEqual(rail.ready().directories.get(""), { kind: "ready", entries, offset: 0 })
+  assert.equal(rail.ready().preview, null)
+  assert.deepEqual(previews, [name, name])
+})
+
+test("取得中の古いプレビューはタブを離れると破棄し、戻ってから読み直す", async () => {
+  const started = Promise.withResolvers<void>()
+  const first = Promise.withResolvers<FilePreview>()
+  let reads = 0
+  const rail = fixture({
+    preview: async () => {
+      reads += 1
+      if (reads === 1) {
+        started.resolve()
+        return first.promise
+      }
+      return { kind: "text", lines: ["new preview"], truncated: false }
+    },
+  })
+  await rail.refresh()
+  const pending = rail.select("index.ts")
+  await started.promise
+  rail.state.suspend()
+  await rail.refresh()
+  const redraws = rail.redraws()
+  first.resolve({ kind: "text", lines: ["old preview"], truncated: false })
+  await pending
+
+  assert.deepEqual(rail.ready().preview, { kind: "ready", path: "index.ts", value: { kind: "text", lines: ["new preview"], truncated: false } })
+  assert.equal(rail.redraws(), redraws)
+})
+
+test("同じ worktree 内の移動は閲覧位置を保ち、別セッションや別 worktree には引き継がない", async () => {
+  let root = "/worktree/a"
+  const rail = fixture({ worktreeRoot: async () => root })
+  await rail.refresh()
+  await rail.select("index.ts")
+  rail.state.suspend()
+  rail.scope.cwd = "/worktree/a/src"
+  await rail.refresh()
+  assert.equal(rail.ready().preview?.path, "index.ts")
+
+  rail.state.suspend()
+  rail.scope.id = "session-b"
+  await rail.refresh()
+  assert.equal(rail.ready().preview, null)
+
+  await rail.select("index.ts")
+  rail.state.suspend()
+  root = "/worktree/b"
+  await rail.refresh()
+  assert.equal(rail.ready().root, root)
+  assert.equal(rail.ready().preview, null)
+})

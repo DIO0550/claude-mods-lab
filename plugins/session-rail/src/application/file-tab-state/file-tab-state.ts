@@ -17,8 +17,17 @@ type FilePorts = {
   redraw(): void
 }
 
-type Directory = { kind: "loading" } | { kind: "unavailable" } | { kind: "ready"; entries: readonly WorktreeEntry[]; offset: number }
-type Preview = { path: string } & ({ kind: "loading" } | { kind: "unavailable" } | { kind: "ready"; value: FilePreview })
+type ReadyDirectory = { kind: "ready"; entries: readonly WorktreeEntry[]; offset: number }
+type Directory = { kind: "loading"; offset: number } | { kind: "unavailable" } | ReadyDirectory
+type LoadingPreview = { kind: "loading"; path: string }
+type Preview = LoadingPreview | ({ path: string } & ({ kind: "unavailable" } | { kind: "ready"; value: FilePreview }))
+type FileTabPosition = {
+  sessionId: SessionScope["id"]
+  root: string
+  pages: ReadonlyMap<string, number>
+  previewPath: string | null
+}
+type Restoring = { pages: FileTabPosition["pages"]; preview: LoadingPreview | null }
 
 type Tree = {
   id: symbol
@@ -57,15 +66,37 @@ function clearDescendants(tree: Tree, folder: string): void {
   }
 }
 
+function visibleEntries(directory: ReadyDirectory): readonly WorktreeEntry[] {
+  return directory.entries.slice(directory.offset, directory.offset + DIRECTORY_PAGE_SIZE)
+}
+
 export function createFileTabState() {
   let tree: Tree | null = null
+  let position: FileTabPosition | null = null
   let empty: Empty = "loading"
   let discovery: symbol | undefined
 
-  function clear(): void {
+  function resetView(): void {
     tree = null
     empty = "loading"
     discovery = undefined
+  }
+
+  function clear(): void {
+    resetView()
+    position = null
+  }
+
+  function suspend(): void {
+    if (tree) {
+      const { scope, root, directories, preview } = tree
+      const pages = new Map(Array.from(directories, ([path, directory]) => [
+        path, directory.kind === "unavailable" ? 0 : directory.offset,
+      ]))
+      // フォルダの一覧とファイル本文は残さず、戻るときに現在の内容を読み直す。
+      position = { sessionId: scope.id, root, pages, previewPath: preview?.path ?? null }
+    }
+    resetView()
   }
 
   function showEmpty(kind: Empty, ports: FilePorts): void {
@@ -92,8 +123,8 @@ export function createFileTabState() {
     return true
   }
 
-  async function loadDirectory(target: Tree, path: string, ports: FilePorts): Promise<void> {
-    const loading = { kind: "loading" } as const
+  async function loadDirectory(target: Tree, path: string, ports: FilePorts, restore?: Restoring): Promise<void> {
+    const loading = { kind: "loading", offset: restore?.pages.get(path) ?? 0 } as const
     target.directories.set(path, loading)
     ports.redraw()
     if (!(await isActive(target, ports)) || target.directories.get(path) !== loading) {
@@ -102,7 +133,8 @@ export function createFileTabState() {
     let result: Directory
     try {
       const entries = await ports.files.directory(target.root, path)
-      result = { kind: "ready", entries, offset: 0 }
+      const lastOffset = Math.floor(Math.max(0, entries.length - 1) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE
+      result = { kind: "ready", entries, offset: Math.min(loading.offset, lastOffset) }
     } catch {
       result = { kind: "unavailable" }
     }
@@ -111,6 +143,26 @@ export function createFileTabState() {
     }
     target.directories.set(path, result)
     ports.redraw()
+    if (result.kind !== "ready" || !restore) {
+      return
+    }
+    await Promise.all(visibleEntries(result).map(async (entry) => {
+      if (entry.kind === "dir" && restore.pages.has(entry.path)) {
+        return loadDirectory(target, entry.path, ports, restore)
+      }
+      const preview = restore.preview
+      if (entry.kind === "file" && preview?.path === entry.path && target.preview === preview) {
+        return readPreview(target, preview, ports)
+      }
+    }))
+  }
+
+  async function loadTree(target: Tree, ports: FilePorts, restore?: Restoring): Promise<void> {
+    await loadDirectory(target, "", ports, restore)
+    if (tree === target && restore?.preview && target.preview === restore.preview) {
+      // 消えたファイルや、再取得後のページにはないファイルは選択しない。
+      target.preview = null
+    }
   }
 
   async function refreshChanges(target: Tree, ports: FilePorts): Promise<void> {
@@ -174,23 +226,23 @@ export function createFileTabState() {
     if (tree?.root === root && SessionScope.equals(tree.scope, scope)) {
       return refreshChanges(tree, ports)
     }
-    const next: Tree = { id: Symbol(), scope, root, directories: new Map(), preview: null, changes: undefined }
+    const saved = position
+    position = null
+    let restore: Restoring | undefined
+    if (saved?.root === root && saved.sessionId === scope.id) {
+      const preview: LoadingPreview | null = saved.previewPath ? { kind: "loading", path: saved.previewPath } : null
+      restore = { pages: saved.pages, preview }
+    }
+    const next: Tree = { id: Symbol(), scope, root, directories: new Map(), preview: restore?.preview ?? null, changes: undefined }
     tree = next
-    await Promise.all([loadDirectory(next, "", ports), refreshChanges(next, ports)])
+    await Promise.all([loadTree(next, ports, restore), refreshChanges(next, ports)])
   }
 
-  async function openPreview(target: Tree, path: string, ports: FilePorts): Promise<void> {
-    if (target.preview?.path === path) {
-      target.preview = null
-      ports.redraw()
-      return
-    }
-    const loading = { kind: "loading", path } as const
-    target.preview = loading
-    ports.redraw()
+  async function readPreview(target: Tree, loading: LoadingPreview, ports: FilePorts): Promise<void> {
     if (!(await isActive(target, ports)) || target.preview !== loading) {
       return
     }
+    const { path } = loading
     let result: Preview
     try {
       result = { kind: "ready", path, value: await ports.files.preview(target.root, path) }
@@ -202,6 +254,18 @@ export function createFileTabState() {
     }
     target.preview = result
     ports.redraw()
+  }
+
+  async function openPreview(target: Tree, path: string, ports: FilePorts): Promise<void> {
+    if (target.preview?.path === path) {
+      target.preview = null
+      ports.redraw()
+      return
+    }
+    const loading = { kind: "loading", path } as const
+    target.preview = loading
+    ports.redraw()
+    return readPreview(target, loading, ports)
   }
 
   async function dispatch(action: FileTabAction, ports: FilePorts): Promise<void> {
@@ -230,7 +294,7 @@ export function createFileTabState() {
     if (directory?.kind !== "ready") {
       return
     }
-    const entry = directory.entries.slice(directory.offset, directory.offset + DIRECTORY_PAGE_SIZE).find((candidate) => candidate.path === path)
+    const entry = visibleEntries(directory).find((candidate) => candidate.path === path)
     if (entry?.kind === "file") {
       return openPreview(tree, path, ports)
     }
@@ -254,5 +318,5 @@ export function createFileTabState() {
     return { kind: "ready", id, root, directories, preview, changes }
   }
 
-  return { clear, snapshot, dispatch, refresh: (ports: FilePorts) => discover(ports, false) }
+  return { clear, suspend, snapshot, dispatch, refresh: (ports: FilePorts) => discover(ports, false) }
 }
