@@ -107,9 +107,9 @@ function directoryRows(ui: Terminal, state: Ready, dispatch: FileTabControls["di
 
 export function renderFileTab(ui: Terminal, { snapshot, dispatch }: FileTabControls, columns: number) {
   const { Box, Button, Text } = ui
-  const reload = Button({ key: "session-rail-files-reload", label: "一覧を更新", plain: true, onPress: () => dispatch({ kind: "reload" }) })
+  const reload = Button({ key: "session-rail-files-reload", label: "一覧を更新", plain: true, dimColor: true, onPress: () => dispatch({ kind: "reload" }) })
   if (snapshot.kind !== "ready") {
-    return Box({ flexDirection: "column", children: [Text({ children: [EMPTY_MESSAGE[snapshot.kind]] }), reload] })
+    return Box({ flexDirection: "column", children: [Text({ dimColor: true, children: [EMPTY_MESSAGE[snapshot.kind]] }), reload] })
   }
   const actions: Node[] = [reload]
   if (snapshot.changes) {
@@ -117,13 +117,14 @@ export function renderFileTab(ui: Terminal, { snapshot, dispatch }: FileTabContr
       key: "session-rail-files-filter",
       label: snapshot.filter === "changed" ? "すべて表示" : "変更ありだけ表示",
       plain: true,
+      dimColor: snapshot.filter !== "changed",
       onPress: () => dispatch({ kind: "toggle-filter", tree: snapshot.id }),
     }))
   }
   const direction = columns < 30 ? "column" : "row"
   const rows: Node[] = [
-    Text({ wrap: "truncate-middle", children: [oneLine(snapshot.root)] }),
-    Box({ flexDirection: direction, gap: direction === "row" ? 1 : 0, children: actions }),
+    Text({ dimColor: true, wrap: "truncate-middle", children: [oneLine(snapshot.root)] }),
+    Box({ flexDirection: direction, gap: direction === "row" ? 2 : 0, children: actions }),
   ]
   if (snapshot.filter === "changed" && snapshot.changes === undefined) {
     rows.push(Text({ dimColor: true, children: ["Git の変更を取得中"] }))

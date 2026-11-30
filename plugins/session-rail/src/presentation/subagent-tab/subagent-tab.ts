@@ -30,13 +30,13 @@ export function renderSubagentTab(
   { Box, Button, Text }: Pick<Elements["terminal"], "Box" | "Button" | "Text">,
   { snapshot, dispatch }: SubagentTabControls,
 ) {
-  const refresh = Button({ key: "session-rail-subagents-refresh", label: "一覧を更新", plain: true, onPress: () => dispatch({ kind: "refresh" }) })
+  const refresh = Button({ key: "session-rail-subagents-refresh", label: "一覧を更新", plain: true, dimColor: true, onPress: () => dispatch({ kind: "refresh" }) })
   if (snapshot.kind !== "ready") {
     const message = snapshot.kind === "loading" ? "サブエージェントを取得中" : "サブエージェント一覧を取得できません"
-    return Box({ flexDirection: "column", children: [Text({ children: [message] }), refresh] })
+    return Box({ flexDirection: "column", children: [Text({ dimColor: true, children: [message] }), refresh] })
   }
   if (snapshot.agents.length === 0) {
-    return Box({ flexDirection: "column", children: [Text({ children: ["このセッションにサブエージェントはいません"] }), refresh] })
+    return Box({ flexDirection: "column", children: [Text({ dimColor: true, children: ["サブエージェントはいません"] }), refresh] })
   }
 
   const rows = snapshot.agents.map((agent) => {
@@ -44,11 +44,11 @@ export function renderSubagentTab(
     const row = presentSubagent(agent, expanded)
     return Box({ flexDirection: "column", children: [
       Button({ key: `session-rail-subagent-${agent.id}`, label: row.title, plain: true, onPress: () => dispatch({ kind: "toggle-details", agentId: agent.id }) }),
-      Text({ wrap: expanded ? "wrap" : "truncate-middle", children: [row.task] }),
+      Text({ dimColor: true, wrap: expanded ? "wrap" : "truncate-middle", children: [row.task] }),
       ...row.details.map((text) => Text({ children: [text] })),
     ] })
   })
   return Box({ flexDirection: "column", children: [
-    Text({ dimColor: true, children: [`サブエージェント ${snapshot.agents.length}件`] }), refresh, ...rows,
+    Text({ weight: "semibold", children: [`サブエージェント ${snapshot.agents.length}件`] }), refresh, ...rows,
   ] })
 }

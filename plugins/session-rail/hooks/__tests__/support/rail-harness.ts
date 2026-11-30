@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import type { AgentInfo, CommandRunArgs, CommandRunResult, CommandSpec, FsBytes, FsEntry, FsReadBytesOptions, FsStat, FsStatOptions, On, PaneOpenArgs, SessionContextBreakdown, SessionUsage, SessionUsageArgs, UiFocusArgs, UiOpenResult, VcsDetectInput, VcsStatusInput, VcsStatusResult, VcsWorkingCopy } from "claude-code"
+import type { AgentInfo, BoxProps, CommandRunArgs, CommandRunResult, CommandSpec, FsBytes, FsEntry, FsReadBytesOptions, FsStat, FsStatOptions, On, PaneOpenArgs, SessionContextBreakdown, SessionUsage, SessionUsageArgs, TextProps, UiFocusArgs, UiOpenResult, VcsDetectInput, VcsStatusInput, VcsStatusResult, VcsWorkingCopy } from "claude-code"
 import { register } from "../../register.ts"
 
 export const PANE_ID = "claude-mods-lab-session-rail"
@@ -7,7 +7,7 @@ const OID = "a".repeat(40)
 export const CWD = "/workspace/rail-worktree/src"
 export const ROOT = "/workspace/rail-worktree"
 
-type Tree = {
+type Tree = Pick<BoxProps, "flexDirection" | "paddingX"> & Pick<TextProps, "color" | "dimColor" | "underline" | "weight" | "wrap"> & {
   type: "Box" | "Text" | "Button" | "Link" | "Input"
   children?: readonly (Tree | string)[]
   key?: string
@@ -191,10 +191,10 @@ export function harness(openResult: UiOpenResult = { isPlaced: true }) {
   }
   register(on as unknown as On)
 
-  async function renderTree(placement: "dock" | "inline"): Promise<Tree> {
+  async function renderTree(placement: "dock" | "inline", columns?: number): Promise<Tree> {
     const hook = hooks.get("ui.render")
     assert.ok(hook)
-    return await hook.handle(api, paneRender(placement), () => undefined) as Tree
+    return await hook.handle(api, paneRender(placement, columns), () => undefined) as Tree
   }
 
   return {
@@ -226,7 +226,8 @@ function lines(tree: Tree): string[] {
   if ((tree.type === "Button" || tree.type === "Link") && tree.label) {
     return [tree.label]
   }
-  return (tree.children ?? []).flatMap((child) => typeof child === "string" ? [child] : lines(child))
+  const text = (tree.children ?? []).flatMap((child) => typeof child === "string" ? [child] : lines(child))
+  return tree.type === "Text" ? [text.join("")] : text
 }
 
 function findElement(tree: Tree, type: Tree["type"], key: string): Tree | undefined {
@@ -244,6 +245,6 @@ function findElement(tree: Tree, type: Tree["type"], key: string): Tree | undefi
   }
 }
 
-export function paneRender(placement: "dock" | "inline") {
-  return { requestId: PANE_ID, surface: "terminal", props: { placement, bodyColumns: 42 } }
+export function paneRender(placement: "dock" | "inline", bodyColumns = 42) {
+  return { requestId: PANE_ID, surface: "terminal", props: { placement, bodyColumns } }
 }

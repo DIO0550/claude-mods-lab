@@ -80,7 +80,7 @@ test("取得中に作業フォルダが変わったら、現在の作業先を�
   const detail = await render("dock")
   assert.ok(!detail.includes(CWD))
   assert.ok(detail.includes(api.sessionState.cwd))
-  assert.ok(detail.includes("32% · 63,000 / 200,000 tokens"))
+  assert.match(detail.join("\n"), /^32%\n63,000 \/ 200,000 tokens$/m)
 })
 
 test("セッション終了時は前の利用量を消す", async () => {

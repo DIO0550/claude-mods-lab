@@ -37,11 +37,10 @@ test("タブを選んだときだけ取得し、行の展開で会話や入力�
   ]
   await open(rail)
   assert.deepEqual(rail.api.agentListCalls, [])
-  assert.ok((await rail.render("dock")).includes("● 概要"))
+  assert.ok((await rail.render("dock")).includes("環境"))
 
   await press(rail, AGENTS, "inline")
   const rows = await rail.render("dock")
-  assert.ok(rows.includes("● サブエージェント"))
   assert.ok(rows.includes("サブエージェント 2件"))
   assert.ok(rows.includes("▸ 実行中 · レビュー係"))
   assert.ok(rows.includes("▸ 処理待ち · Explore"))
@@ -95,7 +94,7 @@ test("一覧の取得失敗と空を区別し、再取得して概要へ戻れ�
 
   rail.api.agent.list = list
   await press(rail, REFRESH)
-  assert.ok((await rail.render("dock")).includes("このセッションにサブエージェントはいません"))
+  assert.ok((await rail.render("dock")).includes("サブエージェントはいません"))
   await press(rail, OVERVIEW)
   assert.ok((await rail.render("inline")).includes("コンテキスト  21%"))
 })
@@ -117,7 +116,7 @@ test("概要を待たずに表示し、ペインを閉じたときの遅い一�
   await setImmediate()
   assert.deepEqual(rail.api.redraws, redraws)
   const reopened = await rail.render("dock")
-  assert.ok(reopened.includes("● 概要"))
+  assert.ok(reopened.includes("環境"))
   assert.ok(!reopened.some((line) => line.includes("前の一覧")))
   usage.resolve({ startedAt: 0, rateLimits: [], context: { tokens: 1, window: 100 } })
   await setImmediate()

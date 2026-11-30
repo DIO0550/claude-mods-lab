@@ -28,7 +28,7 @@ test("ペインを開く前の応答終了時の報告を、タスクタブに�
   await (await rail.buttonPress(TASKS))()
   for (const placement of ["dock", "inline"] as const) {
     const rows = await rail.render(placement)
-    assert.ok(rows.includes("● タスク"))
+    assert.ok(rows.includes("バックグラウンドタスク"))
     assert.ok(rows.includes("直近の応答終了時点"))
     assert.ok(rows.includes("実行中 · シェル · テストを実行"))
     assert.ok(rows.includes("待機中 · 監視 · ログの監視"))

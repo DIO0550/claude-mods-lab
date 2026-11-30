@@ -53,7 +53,7 @@ test("tmux が実行できない場合は操作を出さず、概要は表示す
   await rail.fire("command.run", {})
   await setImmediate()
   const rows = await rail.render("dock")
-  assert.ok(rows.includes("● 概要"))
+  assert.ok(rows.includes("環境"))
   assert.ok(!rows.includes(LABEL))
   assert.ok(!rail.calls.some(({ args }) => args.includes("split-window")))
 })
