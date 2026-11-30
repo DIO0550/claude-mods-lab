@@ -83,22 +83,25 @@ test("幅に合わせてタブを折り返しても、ラベルと操作順は�
   await rail.fire("command.run", {})
   for (const { columns, direction, perRow } of [
     { columns: 42, direction: "row", perRow: [1, 1, 1, 1] },
-    { columns: 36, direction: "column", perRow: [2, 2] },
-    { columns: 24, direction: "column", perRow: [1, 1, 1, 1] },
+    { columns: 41, direction: "column", perRow: [2, 2] },
+    { columns: 28, direction: "column", perRow: [2, 2] },
+    { columns: 27, direction: "column", perRow: [1, 1, 1, 1] },
   ]) {
     const tree = await rail.renderTree("dock", columns)
-    assert.equal(tree.paddingX, 1)
-    const [, tabs, rule] = children(tree)
+    const [title, tabs, body] = children(tree)
+    assert.equal(title?.paddingX, 1)
+    assert.equal(body?.paddingX, 1)
     assert.ok(tabs)
     assert.equal(tabs.flexDirection, direction)
     assert.deepEqual(children(tabs).map((row) => tabButtons(row).length), perRow)
     assert.deepEqual(tabButtons(tabs).map(({ key, label }) => [key, label]), TAB_KEYS.map((key, index) => [key, TABS[index]]))
+    const [rule] = children(body)
     assert.equal(rule?.type, "Text")
     assert.deepEqual(rule.children, ["─".repeat(columns - 2)])
   }
 })
 
-test("選択中のタブだけが太字と下線になり、インラインでも同じ選択が見える", async () => {
+test("選択中のタブだけ背景が付き、左右の余白とフォーカス順は変わらない", async () => {
   const rail = harness()
   await rail.fire("command.run", {})
   for (const selected of TAB_KEYS) {
@@ -109,9 +112,17 @@ test("選択中のタブだけが太字と下線になり、インラインで�
       for (const button of buttons) {
         const active = button.key === selected
         assert.equal(button.dimColor, !active)
-        const [label] = children(button)
-        assert.equal(label?.underline, active ? true : undefined)
-        assert.equal(label?.weight, active ? "semibold" : undefined)
+        if (!active) {
+          assert.deepEqual(button.children, [` ${button.label} `])
+          continue
+        }
+        const [fill] = children(button)
+        assert.equal(fill?.backgroundColor, "subtle")
+        assert.equal(fill.weight, "semibold")
+        const [label] = children(fill)
+        assert.equal(label?.underline, true)
+        assert.deepEqual(label.children, [button.label])
+        assert.deepEqual(fill.children, [" ", label, " "])
       }
     }
   }

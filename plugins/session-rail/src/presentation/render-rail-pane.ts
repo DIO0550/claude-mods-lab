@@ -269,16 +269,19 @@ export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapsho
   const { Box, Text } = ui
   const paddingX = layout.columns >= 20 ? 1 : 0
   const content = { ...layout, columns: Math.max(0, layout.columns - paddingX * 2) }
-  const header: TerminalNode[] = []
-  if (layout.placement === "dock") {
-    header.push(Text({ weight: "semibold", children: ["セッション"] }))
+  const dock = layout.placement === "dock"
+  const rows: TerminalNode[] = []
+  if (dock) {
+    rows.push(Box({ paddingX, children: [Text({ weight: "semibold", children: ["セッション"] })] }))
   }
   if (controls) {
-    header.push(renderRailTabs(ui, content.columns, controls.tabs))
+    // タブラベルの左右に余白があるので、外側の余白は重ねない。
+    rows.push(renderRailTabs(ui, layout.columns, controls.tabs))
   }
   // インラインはホストの枠があり、操作ボタンを初期表示の行数に収める。
-  if (layout.placement === "dock") {
-    header.push(renderRailRule(ui, content.columns))
-  }
-  return Box({ flexDirection: "column", paddingX, children: [...header, renderTabBody(ui, content, snapshot, controls)] })
+  rows.push(Box({ flexDirection: "column", paddingX, children: [
+    ...(dock ? [renderRailRule(ui, content.columns)] : []),
+    renderTabBody(ui, content, snapshot, controls),
+  ] }))
+  return Box({ flexDirection: "column", children: rows })
 }

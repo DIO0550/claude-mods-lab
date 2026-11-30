@@ -7,7 +7,7 @@ const OID = "a".repeat(40)
 export const CWD = "/workspace/rail-worktree/src"
 export const ROOT = "/workspace/rail-worktree"
 
-type Tree = Pick<BoxProps, "flexDirection" | "paddingX"> & Pick<TextProps, "color" | "dimColor" | "underline" | "weight" | "wrap"> & {
+type Tree = Pick<BoxProps, "flexDirection" | "paddingX"> & Pick<TextProps, "backgroundColor" | "color" | "dimColor" | "underline" | "weight" | "wrap"> & {
   type: "Box" | "Text" | "Button" | "Link" | "Input"
   children?: readonly (Tree | string)[]
   key?: string

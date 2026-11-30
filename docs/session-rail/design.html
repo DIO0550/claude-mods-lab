@@ -652,7 +652,8 @@
     #ex-tab-agents:checked ~ .preview .ex-tabs-bar label[for=ex-tab-agents],
     #ex-tab-files:checked ~ .preview .ex-tabs-bar label[for=ex-tab-files],
     #ex-tab-tasks:checked ~ .preview .ex-tabs-bar label[for=ex-tab-tasks] {
-      color: #f0a487;
+      color: var(--terminal-ink);
+      background: #46534b;
       font-weight: 750;
       text-decoration: underline;
       text-decoration-thickness: 2px;
@@ -1002,7 +1003,7 @@
             </div>
           </div>
         </div>
-        <p class="below-preview">選択中のタブは太字と下線で表示します。右タブでは「概要」「サブエージェント」「ファイル」「タスク」を切り替えられます。</p>
+        <p class="below-preview">選択中のタブは背景色・太字・下線で表示します。右タブでは「概要」「サブエージェント」「ファイル」「タスク」を切り替えられます。</p>
       </fieldset>
     </section>
 
