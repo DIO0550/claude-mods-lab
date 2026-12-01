@@ -1,17 +1,20 @@
 import type { EngineInterface, On } from "claude-code"
 import type { FileTabAction } from "../src/application/file-tab-state/file-tab-state.ts"
 import { createRailSummaryState, type RailEvent, type RailTab } from "../src/application/rail-summary-state/rail-summary-state.ts"
+import { readScope, type SummarySources } from "../src/application/read-rail-summary/read-rail-summary.ts"
 import type { SideChatAction } from "../src/application/side-chat-state/side-chat-state.ts"
 import type { SubagentAction } from "../src/application/subagent-list-state/subagent-list-state.ts"
 import { SessionEvent, TurnOrigin } from "../src/domain/session-event.ts"
+import { SessionScope } from "../src/domain/session-summary.ts"
 import type { SideQuestion } from "../src/domain/side-question.ts"
 import { createSummarySources } from "../src/infrastructure/claude-code/summary-sources.ts"
-import { CHANGE_PANE_COLUMNS, CHANGE_PANE_MIN_COLUMNS, createTmuxTerminal } from "../src/infrastructure/claude-code/tmux-terminal.ts"
+import { LEFT_PANE_COLUMNS, LEFT_PANE_MIN_COLUMNS, createTmuxTerminal } from "../src/infrastructure/claude-code/tmux-terminal.ts"
 import { createWorktreeFileSources } from "../src/infrastructure/claude-code/worktree-file-sources.ts"
 import { readChangedFileLines } from "../src/infrastructure/git/read-worktree.ts"
 import { renderChangeSnapshot } from "../src/presentation/change-snapshot/change-snapshot.ts"
 import { renderRailPane } from "../src/presentation/render-rail-pane.ts"
 import { SIDE_CHAT_INPUT_KEY } from "../src/presentation/side-chat/side-chat.ts"
+import { renderSubagentSnapshot } from "../src/presentation/subagent-tab/subagent-snapshot.ts"
 
 const COMMAND = "rail"
 const PANE_ID = "claude-mods-lab-session-rail"
@@ -19,6 +22,7 @@ const PANE_OPTIONS = { id: PANE_ID, title: "セッション", columns: 42, rows:
 const PANE_CLOSE_ON_ESCAPE = { ...PANE_OPTIONS, closeOnEscape: true } as const
 
 type RailState = ReturnType<typeof createRailSummaryState>
+type LeftSnapshotKind = "changes" | "subagents"
 
 async function isRailPlaced($: EngineInterface): Promise<boolean> {
   const panes = await $.ui.panes()
@@ -49,55 +53,74 @@ async function openWorkspaceTerminal($: EngineInterface, isCurrent: () => boolea
   }
 }
 
-async function openChangedFiles($: EngineInterface, isCurrent: () => boolean): Promise<void> {
-  if (!isCurrent()) {
-    return
-  }
-  const cwd = await $.session.cwd().catch(() => null)
-  if (!isCurrent()) {
-    return
-  }
-  if (!cwd) {
-    $.ui.toast("作業フォルダを取得できません。")
-    return
+async function readLeftSnapshot($: EngineInterface, sources: SummarySources, kind: LeftSnapshotKind, cwd: string): Promise<string | null> {
+  if (kind === "subagents") {
+    const agents = await sources.subagents().catch(() => null)
+    return agents ? renderSubagentSnapshot(agents, LEFT_PANE_COLUMNS) : null
   }
   const files = await readChangedFileLines((args, cwd) => $.process.run(["git", "--no-optional-locks", ...args], {
     cwd,
     timeoutMs: 2500,
   }), cwd)
+  return files ? renderChangeSnapshot(files, LEFT_PANE_COLUMNS) : null
+}
+
+async function openLeftSnapshot($: EngineInterface, kind: LeftSnapshotKind, isCurrent: () => boolean): Promise<void> {
   if (!isCurrent()) {
     return
   }
-  if (!files) {
-    $.ui.toast("変更ファイルを取得できません。")
+  const sources = createSummarySources($)
+  const scope = await readScope(sources)
+  if (!isCurrent()) {
     return
   }
-  const result = await createTmuxTerminal($).openChangeSnapshot({
-    cwd,
-    text: renderChangeSnapshot(files, CHANGE_PANE_COLUMNS),
-    async isCurrent() {
-      const currentCwd = await $.session.cwd().catch(() => null)
-      return isCurrent() && currentCwd === cwd
-    },
+  if (!scope.cwd) {
+    $.ui.toast("作業フォルダを取得できません。")
+    return
+  }
+  if (kind === "subagents" && !scope.id) {
+    $.ui.toast("現在のセッションを確認できません。")
+    return
+  }
+  // 同じ作業フォルダでも、別セッションに切り替わった一覧は渡さない。
+  const isCurrentScope = async () => {
+    if (!isCurrent()) {
+      return false
+    }
+    const current = await readScope(sources)
+    return isCurrent() && SessionScope.equals(scope, current)
+  }
+  const text = await readLeftSnapshot($, sources, kind, scope.cwd)
+  if (!(await isCurrentScope())) {
+    return
+  }
+  if (text === null) {
+    $.ui.toast(kind === "subagents" ? "サブエージェント一覧を取得できません。" : "変更ファイルを取得できません。")
+    return
+  }
+  const result = await createTmuxTerminal($).openLeftSnapshot({
+    cwd: scope.cwd,
+    text,
+    isCurrent: isCurrentScope,
   })
   if (!isCurrent() || result === "opened" || result === "cancelled") {
     return
   }
   const messages = {
-    "too-narrow": `左に開くには、今の tmux ペインに ${CHANGE_PANE_MIN_COLUMNS} 列以上必要です。`,
+    "too-narrow": `左に開くには、今の tmux ペインに ${LEFT_PANE_MIN_COLUMNS} 列以上必要です。`,
     zoomed: "tmux のズームを解除してから開いてください。",
-    unavailable: "左に変更一覧を開けませんでした。",
+    unavailable: kind === "subagents" ? "左にサブエージェント一覧を開けませんでした。" : "左に変更一覧を開けませんでした。",
   }
   $.ui.toast(messages[result])
 }
 
-async function showChangedFiles($: EngineInterface, preview: { opening: boolean }, isCurrent: () => boolean): Promise<void> {
+async function showLeftSnapshot($: EngineInterface, preview: { opening: boolean }, kind: LeftSnapshotKind, isCurrent: () => boolean): Promise<void> {
   if (preview.opening || !isCurrent()) {
     return
   }
   preview.opening = true
   try {
-    await openChangedFiles($, isCurrent)
+    await openLeftSnapshot($, kind, isCurrent)
   } finally {
     preview.opening = false
   }
@@ -132,7 +155,7 @@ function dispatch($: EngineInterface, state: RailState, event: RailEvent): void 
 
 export function register(on: On): void {
   const state = createRailSummaryState()
-  const changedFilesPreview = { opening: false }
+  const leftPreview = { opening: false }
   let interactiveTerminal = false
 
   on("session.start", async ($, event, next) => {
@@ -220,12 +243,16 @@ export function register(on: On): void {
     if (!pane) {
       return renderRailPane(ui, layout, snapshot)
     }
+    const terminalAvailable = state.canOpenTerminal()
+    const canOpenLeft = placement === "dock" && terminalAvailable
+    const isCurrentTab = (tab: RailTab) => state.pane() === pane && state.tab() === tab
     const tabs = {
       active: state.tab(),
       select: (tab: RailTab) => dispatch($, state, { kind: "tab-selected", pane, tab }),
       subagents: {
         snapshot: state.subagents(),
         dispatch: (action: SubagentAction) => dispatch($, state, { kind: "subagent-control", pane, action }),
+        openLeftSnapshot: canOpenLeft ? () => showLeftSnapshot($, leftPreview, "subagents", () => isCurrentTab("subagents")) : undefined,
       },
       files: {
         snapshot: state.files(),
@@ -233,8 +260,8 @@ export function register(on: On): void {
       },
       backgroundTasks: state.backgroundTasks(),
     }
-    const isCurrentOverview = () => state.pane() === pane && state.tab() === "overview"
-    const openTerminal = state.canOpenTerminal() ? () => openWorkspaceTerminal($, isCurrentOverview) : undefined
+    const isCurrentOverview = () => isCurrentTab("overview")
+    const openTerminal = terminalAvailable ? () => openWorkspaceTerminal($, isCurrentOverview) : undefined
     const sideChat = {
       snapshot: state.sideChat(),
       dispatch: (action: SideChatAction) => {
@@ -252,7 +279,7 @@ export function register(on: On): void {
       return renderRailPane(ui, layout, snapshot, overview)
     }
     const { scope, worktree } = snapshot.summary
-    const canOpenChangedFiles = worktree.kind === "ready" && placement === "dock" && state.canOpenTerminal()
+    const canOpenChangedFiles = worktree.kind === "ready" && canOpenLeft
     return renderRailPane(ui, layout, snapshot, {
       ...overview,
       context: {
@@ -262,7 +289,7 @@ export function register(on: On): void {
       changes: {
         pullRequest: state.pullRequest(),
         openLocalDiff: worktree.kind === "ready" ? () => openLocalDiff($) : undefined,
-        openChangedFiles: canOpenChangedFiles ? () => showChangedFiles($, changedFilesPreview, isCurrentOverview) : undefined,
+        openChangedFiles: canOpenChangedFiles ? () => showLeftSnapshot($, leftPreview, "changes", isCurrentOverview) : undefined,
       },
     })
   })

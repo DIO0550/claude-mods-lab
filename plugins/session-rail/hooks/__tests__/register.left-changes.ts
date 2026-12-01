@@ -2,35 +2,25 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
 import { harness, nodes, textNodes } from "./support/rail-harness.ts"
+import { response, withTmux } from "./support/tmux.ts"
 
 const BUTTON = "session-rail-left-changes"
 const LABEL = "左に変更一覧 (tmux)"
 const CURRENT_CWD = "/workspace/current linked worktree/src"
-const response = (stdout: string, exitCode = 0) => ({ stdout, stderr: "", exitCode, isStdoutTruncated: false, isStderrTruncated: false })
 
-function withTmux() {
-  const rail = harness()
+function withChanges() {
+  const rail = withTmux()
   const changes = [] as string[]
-  const tmux = [] as { args: readonly string[]; stdin?: string }[]
   const status = { read: async () => response(" M src/latest.ts\n?? draft.txt\n") }
-  const geometry = { read: async () => response("%42 158 0\n") }
   const original = rail.api.process.run
-  rail.api.env.get = async (name) => name === "TMUX" ? "/tmp/rail/session,5391,0" : "%42"
   rail.api.process.run = async (args, options) => {
     if (args.includes("--porcelain=v1")) {
       changes.push(options.cwd ?? "")
       return status.read()
     }
-    if (args[0] !== "tmux") {
-      return original(args, options)
-    }
-    tmux.push({ args, stdin: options.stdin })
-    if (args.includes("split-window")) {
-      return response("")
-    }
-    return args.at(-1) === "#{pane_id}" ? response("%42\n") : geometry.read()
+    return original(args, options)
   }
-  return { ...rail, changes, tmux, status, geometry }
+  return { ...rail, changes, status }
 }
 
 test("右の概要にだけ表示し、押した時点の worktree の一覧を標準入力で渡す", async () => {
@@ -39,7 +29,7 @@ test("右の概要にだけ表示し、押した時点の worktree の一覧を�
   await setImmediate()
   assert.ok(!(await fallback.render("dock")).includes(LABEL))
 
-  const rail = withTmux()
+  const rail = withChanges()
   await rail.fire("command.run", {})
   await setImmediate()
   assert.ok((await rail.render("dock")).includes(LABEL))
@@ -59,7 +49,7 @@ test("右の概要にだけ表示し、押した時点の worktree の一覧を�
 })
 
 test("幅が足りない場合や Git が失敗した場合は分割せずに理由を出す", async () => {
-  const rail = withTmux()
+  const rail = withChanges()
   await rail.fire("command.run", {})
   await setImmediate()
   const press = await rail.buttonPress(BUTTON)
@@ -73,7 +63,7 @@ test("幅が足りない場合や Git が失敗した場合は分割せずに理
 })
 
 test("左の変更一覧は同じ変更カード内のローカル操作に置き、PR とは区切る", async () => {
-  const rail = withTmux()
+  const rail = withChanges()
   const url = "https://github.com/owner/project/pull/7"
   rail.api.sessionState.gh = response(JSON.stringify({
     number: 7, title: "PR title", url, additions: 3, deletions: 1,
@@ -98,7 +88,7 @@ test("左の変更一覧は同じ変更カード内のローカル操作に置�
 })
 
 test("取得中の連打や作業先の切り替えで新しい左ペインを作らない", async () => {
-  const rail = withTmux()
+  const rail = withChanges()
   await rail.fire("command.run", {})
   await setImmediate()
   const press = await rail.buttonPress(BUTTON)

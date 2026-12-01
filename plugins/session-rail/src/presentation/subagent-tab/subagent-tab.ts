@@ -3,24 +3,18 @@ import type { SubagentAction, SubagentListSnapshot } from "../../application/sub
 import type { Subagent } from "../../domain/subagent/subagent.ts"
 import { renderRailCard, type PaneLayout } from "../rail-chrome.ts"
 import { oneLine } from "../rail-view/rail-view.ts"
+import { SUBAGENT_STATUS } from "./subagent-status.ts"
 
-export type SubagentTabControls = { snapshot: SubagentListSnapshot; dispatch(action: SubagentAction): void }
-
-const STATUS = {
-  pending: { label: "開始待ち", color: "warning" },
-  running: { label: "実行中", color: "planMode" },
-  waiting: { label: "処理待ち", color: "warning" },
-  idle: { label: "待機中", color: "inactive" },
-  completed: { label: "完了", color: "success" },
-  failed: { label: "失敗", color: "error" },
-  killed: { label: "停止", color: "inactive" },
-  unknown: { label: "状態不明", color: "inactive" },
-} as const
+export type SubagentTabControls = {
+  snapshot: SubagentListSnapshot
+  dispatch(action: SubagentAction): void
+  openLeftSnapshot?: () => Promise<void>
+}
 
 export function presentSubagent(agent: Subagent, expanded: boolean) {
   const indicator = expanded ? "▾" : "▸"
   const name = oneLine(agent.name)
-  const status = STATUS[agent.status]
+  const status = SUBAGENT_STATUS[agent.status]
   const title = `${indicator} ${status.label} · ${name}`
   const task = agent.task ? `タスク ${oneLine(agent.task)}` : "タスク未設定"
   const details: string[] = []
@@ -38,16 +32,23 @@ export function presentSubagent(agent: Subagent, expanded: boolean) {
 
 export function renderSubagentTab(
   { Box, Button, Text }: Pick<Elements["terminal"], "Box" | "Button" | "Text">,
-  { snapshot, dispatch }: SubagentTabControls,
-  { placement }: PaneLayout,
+  { snapshot, dispatch, openLeftSnapshot }: SubagentTabControls,
+  { placement, columns }: PaneLayout,
 ) {
   const refresh = Button({ key: "session-rail-subagents-refresh", label: "一覧を更新", plain: true, dimColor: true, onPress: () => dispatch({ kind: "refresh" }) })
+  const actionsFitOnOneLine = columns >= 30
+  const actions = openLeftSnapshot ? Box({
+    flexDirection: actionsFitOnOneLine ? "row" : "column", gap: actionsFitOnOneLine ? 2 : 0,
+    children: [refresh, Button({
+      key: "session-rail-left-subagents", label: "左に一覧 (tmux)", plain: true, dimColor: true, onPress: openLeftSnapshot,
+    })],
+  }) : refresh
   if (snapshot.kind !== "ready") {
     const message = snapshot.kind === "loading" ? "サブエージェントを取得中" : "サブエージェント一覧を取得できません"
-    return Box({ flexDirection: "column", children: [Text({ dimColor: true, children: [message] }), refresh] })
+    return Box({ flexDirection: "column", children: [Text({ dimColor: true, children: [message] }), actions] })
   }
   if (snapshot.agents.length === 0) {
-    return Box({ flexDirection: "column", children: [Text({ dimColor: true, children: ["サブエージェントはいません"] }), refresh] })
+    return Box({ flexDirection: "column", children: [Text({ dimColor: true, children: ["サブエージェントはいません"] }), actions] })
   }
 
   const rows = snapshot.agents.map((agent) => {
@@ -79,6 +80,6 @@ export function renderSubagentTab(
     ] })
   })
   return Box({ flexDirection: "column", children: [
-    Text({ weight: "semibold", children: [`サブエージェント ${snapshot.agents.length}件`] }), refresh, ...rows,
+    Text({ weight: "semibold", children: [`サブエージェント ${snapshot.agents.length}件`] }), actions, ...rows,
   ] })
 }

@@ -9,11 +9,11 @@ type Host = {
 const TIMEOUT_MS = 2500
 const MIN_CLAUDE_DOCK_COLUMNS = 110
 const TMUX_DIVIDER_COLUMNS = 1
-export const CHANGE_PANE_COLUMNS = 30
-export const CHANGE_PANE_MIN_COLUMNS = MIN_CLAUDE_DOCK_COLUMNS + TMUX_DIVIDER_COLUMNS + CHANGE_PANE_COLUMNS
+export const LEFT_PANE_COLUMNS = 30
+export const LEFT_PANE_MIN_COLUMNS = MIN_CLAUDE_DOCK_COLUMNS + TMUX_DIVIDER_COLUMNS + LEFT_PANE_COLUMNS
 
-type ChangePaneResult = "opened" | "too-narrow" | "zoomed" | "unavailable" | "cancelled"
-type ChangePaneRequest = {
+type LeftSnapshotResult = "opened" | "too-narrow" | "zoomed" | "unavailable" | "cancelled"
+type LeftSnapshotRequest = {
   cwd: string
   text: string
   isCurrent(): Promise<boolean>
@@ -88,7 +88,7 @@ export function createTmuxTerminal($: Host) {
         return false
       }
     },
-    async openChangeSnapshot({ cwd, text, isCurrent }: ChangePaneRequest): Promise<ChangePaneResult> {
+    async openLeftSnapshot({ cwd, text, isCurrent }: LeftSnapshotRequest): Promise<LeftSnapshotResult> {
       if (!cwd.startsWith("/") || cwd.includes("\0")) {
         return "unavailable"
       }
@@ -111,14 +111,14 @@ export function createTmuxTerminal($: Host) {
         if (geometry.zoomed) {
           return "zoomed"
         }
-        if (geometry.columns < CHANGE_PANE_MIN_COLUMNS) {
+        if (geometry.columns < LEFT_PANE_MIN_COLUMNS) {
           return "too-narrow"
         }
         if (!(await isCurrent())) {
           return "cancelled"
         }
         const result = await $.process.run(
-          ["tmux", "-S", pane.socket, "split-window", "-h", "-b", "-d", "-I", "-l", String(CHANGE_PANE_COLUMNS), "-t", pane.id],
+          ["tmux", "-S", pane.socket, "split-window", "-h", "-b", "-d", "-I", "-l", String(LEFT_PANE_COLUMNS), "-t", pane.id],
           { cwd, stdin: text, timeoutMs: TIMEOUT_MS },
         )
         return result.exitCode === 0 ? "opened" : "unavailable"

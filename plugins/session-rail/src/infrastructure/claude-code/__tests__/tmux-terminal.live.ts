@@ -52,7 +52,7 @@ test("実 tmux で左の表示・幅・フォーカス維持を確認する", {
     process: { run: async (argv, options) => run(argv, options) },
   })
   assert.equal(await terminal.available(), true)
-  const result = await terminal.openChangeSnapshot({ cwd: directory, text: "Session Rail\r\n M src/main.ts", isCurrent: async () => true })
+  const result = await terminal.openLeftSnapshot({ cwd: directory, text: "Session Rail\r\n M src/main.ts", isCurrent: async () => true })
   assert.equal(result, "opened")
 
   const panes = tmux("list-panes", "-t", "rail", "-F", "#{pane_id} #{pane_left} #{pane_width} #{pane_active}").split("\n")
