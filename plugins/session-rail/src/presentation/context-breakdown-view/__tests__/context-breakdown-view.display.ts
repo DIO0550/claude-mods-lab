@@ -19,6 +19,7 @@ test("見出しと各行の分母を揃え、色バーから遅延項目を除�
     },
   }, 10)
   assert.equal(view.overview, "推計 30% · 24 / 80 tokens")
+  assert.equal(view.compactOverview, "推計 30% · 24 / 80")
   assert.deepEqual(view.bar, [{ kind: "used", cells: 3 }, { kind: "buffer", cells: 1 }, { kind: "free", cells: 6 }])
   assert.deepEqual(view.categories.map(({ text }) => text), ["Messages  24 · 30%", "Reserve  8 · 10%", "Free  48 · 60%"])
   assert.deepEqual(view.deferred, ["Tool�name  30"])

@@ -1,3 +1,4 @@
+import type { Color } from "claude-code"
 import type { BackgroundTaskSnapshot } from "../application/background-task-state/background-task-state.ts"
 import type { ContextAction, ContextBreakdownSnapshot } from "../application/context-breakdown-state/context-breakdown-state.ts"
 import type { PullRequestSnapshot } from "../application/pull-request-state/pull-request-state.ts"
@@ -7,8 +8,8 @@ import { renderBackgroundTaskTab } from "./background-task-tab/background-task-t
 import { presentContextBreakdown } from "./context-breakdown-view/context-breakdown-view.ts"
 import { renderFileTab, type FileTabControls } from "./file-tab/file-tab.ts"
 import { presentPullRequest } from "./pull-request-view/pull-request-view.ts"
-import { renderRailRule, renderRailTabs, type TerminalElements, type TerminalNode } from "./rail-chrome.ts"
-import { presentRail, type ChangesDetail, type ContextDetail, type EnvironmentDetail } from "./rail-view/rail-view.ts"
+import { RAIL_CARD_INSET, renderRailCard, renderRailRule, renderRailTabs, type PaneLayout, type TerminalElements, type TerminalNode } from "./rail-chrome.ts"
+import { presentRail, type ContextDetail, type EnvironmentDetail, type LineDiff } from "./rail-view/rail-view.ts"
 import { renderSideChat, SIDE_CHAT_LABEL } from "./side-chat/side-chat.ts"
 import { renderSubagentTab, type SubagentTabControls } from "./subagent-tab/subagent-tab.ts"
 
@@ -19,7 +20,6 @@ type ChangesControls = {
   openLocalDiff?: () => Promise<void>
   openChangedFiles?: () => Promise<void>
 }
-type PaneLayout = { placement: "dock" | "inline"; columns: number }
 type OverviewControls = {
   context?: ContextControls
   changes?: ChangesControls
@@ -36,12 +36,43 @@ type RailControls = OverviewControls & {
   }
 }
 
-const CATEGORY_COLORS = { used: "#78c98a", buffer: "#e0b45b", free: "#809099", deferred: "#a1a6a6" }
+const SECTION_COLORS = { environment: "suggestion", context: "planMode", changes: "warning" } as const
+const CATEGORY_COLORS = { used: SECTION_COLORS.context, buffer: "warning", free: "inactive", deferred: "inactive" } as const
+const CONTEXT_CATEGORIES = [["used", "使用"], ["buffer", "予約"], ["free", "空き"]] as const
+
+function diffRuns({ Text }: TerminalElements, { added, deleted }: LineDiff) {
+  return [
+    Text({ color: "text", backgroundColor: "diffAdded", weight: "semibold", children: [`+${added}`] }),
+    Text({ dimColor: true, children: [" / "] }),
+    Text({ color: "text", backgroundColor: "diffRemoved", weight: "semibold", children: [`−${deleted}`] }),
+  ]
+}
+
+function renderContextCategories(
+  { Box, Text }: TerminalElements,
+  categories: ContextView["categories"],
+  grouped: boolean,
+) {
+  if (!grouped) {
+    return categories.map(({ kind, text }) => Text({ color: CATEGORY_COLORS[kind], wrap: "truncate-middle", children: [text] }))
+  }
+  return CONTEXT_CATEGORIES.flatMap(([kind, label]) => categories.filter((category) => category.kind === kind).map(({ text }, index) =>
+    Box({ flexDirection: "row", gap: 1, children: [
+      Box({ width: 4, flexShrink: 0, children: [
+        ...(index === 0 ? [Text({ color: CATEGORY_COLORS[kind], weight: "semibold", children: [label] })] : []),
+      ] }),
+      Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [
+        Text({ wrap: "truncate-middle", children: [text] }),
+      ] }),
+    ] }),
+  ))
+}
 
 function renderContextDetails(
   { Box, Text, Button }: TerminalElements,
   view: ContextView,
   dispatch: ContextControls["dispatch"],
+  categories: TerminalNode[],
 ): TerminalNode[] {
   const rows: TerminalNode[] = []
   if (view.bar.length > 0) {
@@ -49,11 +80,9 @@ function renderContextDetails(
       Text({ color: CATEGORY_COLORS[kind], children: ["█".repeat(cells)] }),
     ) }))
   }
-  for (const { kind, text } of view.categories) {
-    rows.push(Text({ color: CATEGORY_COLORS[kind], wrap: "truncate-middle", children: [text] }))
-  }
+  rows.push(...categories)
   if (view.deferred.length > 0) {
-    rows.push(Text({ weight: "bold", children: ["遅延読み込み（使用量に含めない）"] }))
+    rows.push(Text({ weight: "bold", wrap: "truncate-end", children: ["遅延読み込み（使用量に含めない）"] }))
     for (const text of view.deferred) {
       rows.push(Text({ color: CATEGORY_COLORS.deferred, wrap: "truncate-middle", children: [text] }))
     }
@@ -77,7 +106,12 @@ function renderContextDetails(
   return rows
 }
 
-function renderContextControls(ui: TerminalElements, controls: ContextControls | undefined, view: ContextView | null): TerminalNode[] {
+function renderContextControls(
+  ui: TerminalElements,
+  controls: ContextControls | undefined,
+  view: ContextView | null,
+  grouped: boolean,
+): TerminalNode[] {
   if (!controls) {
     return []
   }
@@ -97,47 +131,52 @@ function renderContextControls(ui: TerminalElements, controls: ContextControls |
     rows.push(Text({ children: ["内訳を取得できません · /context で確認"] }))
   }
   if (view) {
-    rows.push(...renderContextDetails(ui, view, dispatch))
+    rows.push(...renderContextDetails(ui, view, dispatch, renderContextCategories(ui, view.categories, grouped)))
   }
   return rows
 }
 
-function renderChangesControls(
-  { Button, Link, Text }: TerminalElements,
-  controls: ChangesControls | undefined,
-  placement: "dock" | "inline",
+function renderPullRequestRows(
+  ui: TerminalElements,
+  pullRequest: PullRequestSnapshot | undefined,
+  { placement, columns }: PaneLayout,
 ): TerminalNode[] {
-  if (!controls) {
+  if (!pullRequest) {
     return []
   }
-  const rows: TerminalNode[] = []
-  if (controls.openLocalDiff) {
-    rows.push(Button({ key: "session-rail-local-diff", label: "ローカル差分を開く (/diff)", plain: true, onPress: controls.openLocalDiff }))
-  }
-  if (controls.openChangedFiles) {
-    rows.push(Button({ key: "session-rail-left-changes", label: "左に変更一覧 (tmux)", plain: true, onPress: controls.openChangedFiles }))
-  }
-  const { pullRequest } = controls
+  const { Box, Link, Text } = ui
   if (pullRequest.kind === "none" && placement === "dock") {
-    rows.push(Text({ dimColor: true, children: ["このブランチに対応する PR はありません"] }))
+    return [Text({ dimColor: true, wrap: "truncate-end", children: ["このブランチにPRはありません"] })]
   }
   if (pullRequest.kind === "unavailable") {
-    rows.push(Text({ dimColor: true, children: ["PR を取得できません"] }))
+    return [Text({ dimColor: true, children: ["PR を取得できません"] })]
   }
   if (pullRequest.kind !== "found") {
-    return rows
+    return []
   }
   const view = presentPullRequest(pullRequest.request)
+  const id = Text({ color: "suggestion", weight: "semibold", underline: true, children: [view.id] })
+  // 非対応端末が補う URL は次の行に折り返し、番号の行だけを表示する。
+  const number = Box({ width: view.id.length, height: 1, flexShrink: 0, overflow: "hidden", children: [
+    Text({ wrap: "wrap", children: [Link({ href: view.url, children: [id] })] }),
+  ] })
+  const checks = Text({ color: view.checks.color, children: [view.checks.label] })
+  const stats = diffRuns(ui, view.lineDiff)
   if (placement === "inline") {
-    rows.push(Text({ wrap: "truncate-middle", children: [Link({ href: view.url, label: view.compact })] }))
-    return rows
+    return [Box({ flexDirection: "row", gap: 1, children: [
+      number,
+      Text({ wrap: "truncate-end", children: ["· ", ...stats, " · ", checks] }),
+    ] })]
   }
-  rows.push(
-    Text({ wrap: "truncate-end", children: [Link({ href: view.url, label: view.link })] }),
+  const phase = Text({ color: view.phase.color, children: [view.phase.label] })
+  return [
+    renderRailRule(ui, columns),
+    Box({ flexDirection: "row", gap: 1, justifyContent: "space-between", children: [number, phase] }),
     Text({ wrap: "truncate-end", children: [view.title] }),
-    Text({ dimColor: true, wrap: "truncate-end", children: [view.detail] }),
-  )
-  return rows
+    Box({ flexDirection: "row", gap: 1, justifyContent: "space-between", children: [
+      Text({ wrap: "truncate-end", children: ["PR差分 ", ...stats] }), checks,
+    ] }),
+  ]
 }
 
 function renderEnvironment({ Box, Text }: TerminalElements, { name, facts, status }: EnvironmentDetail, columns: number): TerminalNode[] {
@@ -153,7 +192,7 @@ function renderEnvironment({ Box, Text }: TerminalElements, { name, facts, statu
       continue
     }
     rows.push(Box({ flexDirection: "row", children: [
-      Box({ width: 10, flexShrink: 0, children: [caption] }),
+      Box({ width: 9, flexShrink: 0, children: [caption] }),
       Box({ minWidth: 0, flexShrink: 1, children: [content] }),
     ] }))
   }
@@ -169,36 +208,50 @@ function renderContextSummary({ Box, Text }: TerminalElements, context: ContextD
   }
   const width = Math.min(40, columns)
   const used = Math.max(0, Math.min(width, Math.round(width * context.percent / 100)))
-  const percent = Text({ weight: "semibold", children: [`${context.percent}%`] })
+  const percent = Text({ color: SECTION_COLORS.context, weight: "semibold", children: [`${context.percent}%`] })
   const tokens = Text({ dimColor: true, wrap: "truncate-end", children: [context.tokens] })
   return [
     Box({ flexDirection: columns >= 32 ? "row" : "column", justifyContent: "space-between", children: [percent, tokens] }),
     Box({ flexDirection: "row", children: [
-      ...(used > 0 ? [Text({ color: "claude", children: ["━".repeat(used)] })] : []),
+      ...(used > 0 ? [Text({ color: CATEGORY_COLORS.used, children: ["━".repeat(used)] })] : []),
       ...(used < width ? [Text({ color: "subtle", children: ["━".repeat(width - used)] })] : []),
     ] }),
   ]
 }
 
-function renderDockSection(
-  { Box, Text }: TerminalElements,
+function renderOverviewCard(
+  ui: TerminalElements,
   label: string,
-  rows: readonly TerminalNode[],
-  lineDiff?: ChangesDetail["lineDiff"],
+  color: Color,
+  rows: TerminalNode[],
 ) {
-  const heading = Text({ weight: "semibold", children: [label] })
-  if (!lineDiff) {
-    return Box({ flexDirection: "column", children: [heading, ...rows] })
+  return renderRailCard(ui, [ui.Text({ color, weight: "semibold", children: [label] }), ...rows])
+}
+
+function renderLocalDiff(
+  ui: TerminalElements,
+  { placement, columns }: PaneLayout,
+  openLocalDiff: ChangesControls["openLocalDiff"],
+  lineDiff: LineDiff | undefined,
+): TerminalNode[] {
+  const { Box, Button, Text } = ui
+  const dock = placement === "dock"
+  const action = openLocalDiff ? Button({
+    key: "session-rail-local-diff", label: dock ? "ローカル差分 (/diff)" : "ローカル差分を開く (/diff)",
+    plain: true, onPress: openLocalDiff,
+  }) : null
+  if (!dock) {
+    return action ? [action] : []
   }
-  const stats = Text({ wrap: "truncate-end", children: [
-    Text({ color: "success", children: [`+${lineDiff.added}`] }),
-    Text({ dimColor: true, children: [" / "] }),
-    Text({ color: "error", children: [`−${lineDiff.deleted}`] }),
-  ] })
-  return Box({ flexDirection: "column", children: [
-    Box({ flexDirection: "row", justifyContent: "space-between", gap: 1, children: [heading, stats] }),
-    ...rows,
-  ] })
+  const title = action ?? Text({ children: ["ローカル差分"] })
+  if (!lineDiff) {
+    return [title]
+  }
+  const stats = Text({ wrap: "truncate-end", children: diffRuns(ui, lineDiff) })
+  if (columns < 32) {
+    return [title, stats]
+  }
+  return [Box({ flexDirection: "row", gap: 1, justifyContent: "space-between", children: [title, stats] })]
 }
 
 function renderOverview(
@@ -213,10 +266,15 @@ function renderOverview(
     return renderSideChat(ui, sideChat.snapshot, sideChat.dispatch)
   }
   const [environment, context, changes] = presentRail(snapshot)
+  const dock = placement === "dock"
+  const bodyColumns = dock ? Math.max(0, columns - RAIL_CARD_INSET) : columns
+  const bodyLayout = { placement, columns: bodyColumns }
   const contextControls = controls?.context
-  const view = contextControls?.snapshot.kind === "ready" ? presentContextBreakdown(contextControls.snapshot, columns) : null
-  const contextRows = renderContextControls(ui, contextControls, view)
-  const changesRows = renderChangesControls(ui, controls?.changes, placement)
+  const view = contextControls?.snapshot.kind === "ready" ? presentContextBreakdown(contextControls.snapshot, bodyColumns) : null
+  const contextRows = renderContextControls(ui, contextControls, view, dock)
+  const prRows = renderPullRequestRows(ui, controls?.changes?.pullRequest, bodyLayout)
+  const { lineDiff } = changes.detail
+  const diffRows = renderLocalDiff(ui, bodyLayout, controls?.changes?.openLocalDiff, lineDiff)
   const actions: TerminalNode[] = []
   if (controls?.openTerminal) {
     actions.push(Button({
@@ -235,26 +293,40 @@ function renderOverview(
     }))
   }
 
-  if (placement === "inline") {
-    const sections = [environment, { ...context, compact: view?.overview ?? context.compact }, changes]
-    const rows = sections.map(({ label, compact }) =>
-      Text({ wrap: "truncate-middle", children: [`${label}  ${compact}`] }),
-    )
-    return Box({ flexDirection: "column", children: [...rows, ...actions, ...changesRows, ...contextRows] })
+  if (!dock) {
+    function summary(label: string, color: Color, ...values: (string | TerminalNode)[]) {
+      return Text({ wrap: "truncate-middle", children: [Text({ color, children: [label] }), "  ", ...values] })
+    }
+    const lines = lineDiff ? [...diffRuns(ui, lineDiff), ` · 未追跡 ${lineDiff.untracked}件`] : [changes.compact]
+    const rows = [
+      summary(environment.label, SECTION_COLORS.environment, environment.compact),
+      summary(context.label, SECTION_COLORS.context, view?.overview ?? context.compact),
+      summary(changes.label, SECTION_COLORS.changes, ...lines),
+    ]
+    return Box({ flexDirection: "column", children: [...rows, ...actions, ...diffRows, ...prRows, ...contextRows] })
   }
 
-  const contextSummary = view ? [Text({ wrap: "truncate-end", children: [view.overview] })] : renderContextSummary(ui, context.detail, columns)
-  const changesSummary = [Text({ wrap: "truncate-end", children: [changes.detail.summary] })]
+  const contextSummary = view
+    ? [Text({ color: SECTION_COLORS.context, wrap: "truncate-end", children: [view.compactOverview] })]
+    : renderContextSummary(ui, context.detail, bodyColumns)
+  const changesSummary = [...diffRows, Text({ dimColor: true, wrap: "truncate-end", children: [changes.detail.summary] })]
   if (changes.detail.note) {
     changesSummary.push(Text({ dimColor: true, wrap: "truncate-end", children: [changes.detail.note] }))
   }
-  return Box({ flexDirection: "column", children: [
-    renderDockSection(ui, environment.label, renderEnvironment(ui, environment.detail, columns)),
-    renderRailRule(ui, columns),
-    renderDockSection(ui, context.label, [...contextSummary, ...contextRows]),
-    renderRailRule(ui, columns),
-    renderDockSection(ui, changes.label, [...changesSummary, ...changesRows], changes.detail.lineDiff),
-    ...(actions.length > 0 ? [renderRailRule(ui, columns), renderDockSection(ui, "操作", actions)] : []),
+  const openChangedFiles = controls?.changes?.openChangedFiles
+  if (openChangedFiles) {
+    changesSummary.push(Button({
+      key: "session-rail-left-changes",
+      label: "左に変更一覧 (tmux)",
+      plain: true,
+      onPress: openChangedFiles,
+    }))
+  }
+  return Box({ flexDirection: "column", gap: 1, children: [
+    renderOverviewCard(ui, environment.label, SECTION_COLORS.environment, renderEnvironment(ui, environment.detail, bodyColumns)),
+    renderOverviewCard(ui, context.label, SECTION_COLORS.context, [...contextSummary, ...contextRows]),
+    renderOverviewCard(ui, changes.label, SECTION_COLORS.changes, [...changesSummary, ...prRows]),
+    ...(actions.length > 0 ? [Box({ flexDirection: "column", children: actions })] : []),
   ] })
 }
 
@@ -262,11 +334,11 @@ function renderTabBody(ui: TerminalElements, layout: PaneLayout, snapshot: RailS
   const tabs = controls?.tabs
   switch (tabs?.active) {
     case "files":
-      return renderFileTab(ui, tabs.files, layout.columns)
+      return renderFileTab(ui, tabs.files, layout)
     case "subagents":
-      return renderSubagentTab(ui, tabs.subagents)
+      return renderSubagentTab(ui, tabs.subagents, layout)
     case "tasks":
-      return renderBackgroundTaskTab(ui, tabs.backgroundTasks)
+      return renderBackgroundTaskTab(ui, tabs.backgroundTasks, layout)
     default:
       return renderOverview(ui, layout, snapshot, controls)
   }
@@ -277,9 +349,10 @@ export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapsho
   const paddingX = layout.columns >= 20 ? 1 : 0
   const content = { ...layout, columns: Math.max(0, layout.columns - paddingX * 2) }
   const dock = layout.placement === "dock"
+  const showingOverview = (controls?.tabs.active ?? "overview") === "overview" && (controls?.sideChat?.snapshot.kind ?? "closed") === "closed"
   const rows: TerminalNode[] = []
   if (dock) {
-    rows.push(Box({ paddingX, children: [Text({ weight: "semibold", children: ["セッション"] })] }))
+    rows.push(Box({ paddingX, marginBottom: 1, children: [Text({ weight: "semibold", children: ["セッション"] })] }))
   }
   if (controls) {
     // タブラベルの左右に余白があるので、外側の余白は重ねない。
@@ -287,7 +360,7 @@ export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapsho
   }
   // インラインはホストの枠があり、操作ボタンを初期表示の行数に収める。
   rows.push(Box({ flexDirection: "column", paddingX, children: [
-    ...(dock ? [renderRailRule(ui, content.columns)] : []),
+    ...(dock && !showingOverview ? [renderRailRule(ui, content.columns)] : []),
     renderTabBody(ui, content, snapshot, controls),
   ] }))
   return Box({ flexDirection: "column", children: rows })

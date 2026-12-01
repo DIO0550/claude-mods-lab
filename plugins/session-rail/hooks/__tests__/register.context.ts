@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
 import type { SessionContextBreakdown } from "claude-code"
-import { harness } from "./support/rail-harness.ts"
+import { harness, textNodes } from "./support/rail-harness.ts"
 
 const TOGGLE = "session-rail-context-toggle"
 const MCP_GROUP = "session-rail-context-mcp-tools"
@@ -51,11 +51,12 @@ test("展開時だけ内訳を取得し、折りたたむと通常の使用量�
 
   await press(rail, TOGGLE, "inline")
   const dock = await rail.render("dock")
-  assert.ok(dock.includes("推計 30% · 24,000 / 80,000 tokens"))
+  assert.ok(dock.includes("推計 30% · 24,000 / 80,000"))
   assert.ok(dock.includes("Messages  24,000 · 30%"))
   assert.ok(dock.includes("Reserve  8,000 · 10%"))
   assert.ok(dock.includes("遅延読み込み（使用量に含めない）"))
   assert.ok(dock.includes("Tool schemas  5,000"))
+  assert.deepEqual(dock.filter((line) => ["使用", "予約", "空き"].includes(line)), ["使用", "予約", "空き"])
   assert.ok(!dock.some((line) => line.includes("200,000")))
   assert.ok((await rail.render("inline")).includes("コンテキスト  推計 30% · 24,000 / 80,000 tokens"))
   assert.deepEqual(rail.api.usageCalls, [undefined, { breakdown: "summary" }])
@@ -74,6 +75,24 @@ test("内訳がなくても通常の使用量と他の項目を残し、/context
   assert.ok(text.includes("内訳を取得できません · /context で確認"))
   assert.match(text.join("\n"), /^21%\n42,000 \/ 200,000 tokens$/m)
   assert.ok(text.includes("変更"))
+})
+
+test("コンテキストの見出し・使用率・使用済み部分を同じ青緑にする", async () => {
+  const rail = harness()
+  rail.api.sessionState.breakdown = breakdown
+  await open(rail)
+  const collapsed = textNodes(await rail.renderTree("dock"))
+  for (const label of ["コンテキスト", "21%", "━".repeat(8)]) {
+    assert.equal(collapsed.find(({ children }) => children?.[0] === label)?.color, "planMode")
+  }
+
+  await press(rail, TOGGLE)
+  const expanded = textNodes(await rail.renderTree("dock"))
+  for (const [label, color] of [
+    ["推計 30% · 24,000 / 80,000", "planMode"], ["使用", "planMode"], ["予約", "warning"], ["空き", "inactive"],
+  ]) {
+    assert.equal(expanded.find(({ children }) => children?.[0] === label)?.color, color)
+  }
 })
 
 test("返却された項目だけを展開でき、長い MCP 一覧を追加取得なしで送れる", async () => {
@@ -130,7 +149,7 @@ test("折りたたみ前の遅い読み込みが、開き直した内訳を上�
   await press(rail, TOGGLE)
   oldRead.resolve()
   await setImmediate()
-  assert.ok((await rail.render("dock")).includes("推計 40% · 32,000 / 80,000 tokens"))
+  assert.ok((await rail.render("dock")).includes("推計 40% · 32,000 / 80,000"))
 })
 
 test("メインターンで開いている内訳を更新し、作業先が変わったら折りたたむ", async () => {

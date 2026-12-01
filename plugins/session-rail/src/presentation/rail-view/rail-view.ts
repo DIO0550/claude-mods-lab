@@ -15,9 +15,11 @@ export type ContextDetail =
   | { kind: "status"; message: string }
   | { kind: "measured"; percent: number; tokens: string }
 
+export type LineDiff = { added: number; deleted: number }
+
 export type ChangesDetail = {
   summary: string
-  lineDiff?: { added: number; deleted: number }
+  lineDiff?: LineDiff & { untracked: number }
   note?: string
 }
 
@@ -93,7 +95,7 @@ function presentChanges(worktree: WorktreeSummary): Section<ChangesDetail> {
   const { added, deleted, binary } = diff
   return section("変更", `+${added} / −${deleted} · 未追跡 ${untracked}件`, {
     summary,
-    lineDiff: { added, deleted },
+    lineDiff: { added, deleted, untracked },
     ...(binary > 0 ? { note: `バイナリ ${binary}件` } : {}),
   })
 }

@@ -7,7 +7,7 @@ const OID = "a".repeat(40)
 export const CWD = "/workspace/rail-worktree/src"
 export const ROOT = "/workspace/rail-worktree"
 
-type Tree = Pick<BoxProps, "flexDirection" | "paddingX"> & Pick<TextProps, "backgroundColor" | "color" | "dimColor" | "underline" | "weight" | "wrap"> & {
+type Tree = Pick<BoxProps, "flexDirection" | "borderStyle" | "borderColor" | "marginBottom" | "marginLeft" | "paddingX" | "width" | "height" | "overflow" | "flexShrink"> & Pick<TextProps, "backgroundColor" | "color" | "dimColor" | "underline" | "weight" | "wrap"> & {
   type: "Box" | "Text" | "Button" | "Link" | "Input"
   children?: readonly (Tree | string)[]
   key?: string
@@ -228,6 +228,14 @@ function lines(tree: Tree): string[] {
   }
   const text = (tree.children ?? []).flatMap((child) => typeof child === "string" ? [child] : lines(child))
   return tree.type === "Text" ? [text.join("")] : text
+}
+
+export function nodes(tree: Tree): Tree[] {
+  return [tree, ...(tree.children ?? []).flatMap((child) => typeof child === "string" ? [] : nodes(child))]
+}
+
+export function textNodes(tree: Tree): Tree[] {
+  return nodes(tree).filter(({ type }) => type === "Text")
 }
 
 function findElement(tree: Tree, type: Tree["type"], key: string): Tree | undefined {

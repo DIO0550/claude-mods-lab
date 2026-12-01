@@ -1,6 +1,7 @@
 import type { Elements } from "claude-code"
 import { DIRECTORY_PAGE_SIZE, type FileTabAction, type FileTabSnapshot } from "../../application/file-tab-state/file-tab-state.ts"
 import { FileChanges, type WorktreeEntry } from "../../domain/worktree-files/worktree-files.ts"
+import { renderRailCard, type PaneLayout } from "../rail-chrome.ts"
 import { oneLine } from "../rail-view/rail-view.ts"
 
 type Terminal = Pick<Elements["terminal"], "Box" | "Text" | "Button">
@@ -8,38 +9,49 @@ type Node = ReturnType<Terminal[keyof Terminal]>
 type Ready = Extract<FileTabSnapshot, { kind: "ready" }>
 export type FileTabControls = { snapshot: FileTabSnapshot; dispatch(action: FileTabAction): void }
 
-const MARK = { modified: "M", added: "A", deleted: "D", untracked: "?", conflict: "U" }
+const MARK = {
+  modified: { label: "M", color: "warning" },
+  added: { label: "A", color: "success" },
+  deleted: { label: "D", color: "error" },
+  untracked: { label: "?", color: "suggestion" },
+  conflict: { label: "U", color: "error" },
+} as const
+const CHANGED_DIRECTORY = { label: "変更あり", color: "warning" } as const
 const EMPTY_MESSAGE = { loading: "worktree を確認中", outside: "現在の作業先は Git 管理外です", unavailable: "worktree を取得できません" }
 
-export function entryLabel(entry: WorktreeEntry, changes: FileChanges | null | undefined, expanded: boolean): string {
+function presentEntry(entry: WorktreeEntry, changes: FileChanges | null | undefined, expanded: boolean) {
   const name = oneLine(entry.name)
-  const state = changes?.paths.get(entry.path)
   if (entry.kind === "dir") {
-    const marked = changes && FileChanges.includesEntry(changes, entry)
-    return `${expanded ? "▾" : "▸"} ${name}/${marked ? " [変更あり]" : ""}`
+    const mark = changes && FileChanges.includesEntry(changes, entry) ? CHANGED_DIRECTORY : undefined
+    return { title: `${expanded ? "▾" : "▸"} ${name}/`, mark, suffix: "" }
   }
-  const change = state ? ` [${MARK[state]}]` : ""
+  const state = changes?.paths.get(entry.path)
+  const mark = state ? MARK[state] : undefined
   if (entry.kind === "link") {
-    return `${name}${change} (リンク)`
+    return { title: name, mark, suffix: " (リンク)" }
   }
   if (entry.kind === "other") {
-    return `${name}${change} (プレビュー非対応)`
+    return { title: name, mark, suffix: " (プレビュー非対応)" }
   }
-  return `${expanded ? "▾" : "·"} ${name}${change}`
+  return { title: `${expanded ? "▾" : "·"} ${name}`, mark, suffix: "" }
 }
 
 function previewRows({ Text }: Terminal, preview: NonNullable<Ready["preview"]>, indent: string): Node[] {
   if (preview.kind === "loading") {
-    return [Text({ children: [`${indent}プレビューを取得中`] })]
+    return [Text({ wrap: "truncate-end", children: [`${indent}プレビューを取得中`] })]
   }
   if (preview.kind === "unavailable") {
-    return [Text({ children: [`${indent}このファイルを読み取れません`] })]
+    return [Text({ wrap: "truncate-end", children: [`${indent}このファイルを読み取れません`] })]
   }
   if (preview.value.kind === "not-text") {
-    return [Text({ children: [`${indent}UTF-8 のテキストのみプレビューできます`] })]
+    return [Text({ wrap: "truncate-end", children: [`${indent}UTF-8 のテキストのみプレビューできます`] })]
   }
   const { lines, truncated } = preview.value
-  const rows = lines.map((line) => Text({ wrap: "truncate-end", children: [`${indent}${oneLine(line.replaceAll("\t", "    "))}`] }))
+  const rows = lines.map((line) => {
+    const content = indent + oneLine(line.replaceAll("\t", "    "))
+    // 空文字だと端末が行を作らないため、ファイル中の空行は空白で残す。
+    return Text({ wrap: "truncate-end", children: [content || " "] })
+  })
   if (lines.length === 0) {
     rows.push(Text({ dimColor: true, children: [`${indent}空のファイル`] }))
   }
@@ -49,7 +61,7 @@ function previewRows({ Text }: Terminal, preview: NonNullable<Ready["preview"]>,
   return rows
 }
 
-function directoryRows(ui: Terminal, state: Ready, dispatch: FileTabControls["dispatch"], path: string, depth: number): Node[] {
+function directoryRows(ui: Terminal, state: Ready, dispatch: FileTabControls["dispatch"], path: string, depth: number, framed: boolean): Node[] {
   const directory = state.directories.get(path)
   if (!directory) {
     return []
@@ -85,27 +97,38 @@ function directoryRows(ui: Terminal, state: Ready, dispatch: FileTabControls["di
   for (const entry of directory.entries.slice(directory.offset, end)) {
     const preview = state.preview?.path === entry.path ? state.preview : null
     const expanded = state.directories.has(entry.path) || preview !== null
-    const label = `${indent}${entryLabel(entry, state.changes, expanded)}`
+    const { title, mark, suffix } = presentEntry(entry, state.changes, expanded)
+    const markLabel = mark ? ` [${mark.label}]` : ""
+    const label = `${indent}${title}${markLabel}${suffix}`
+    const children = mark ? [`${indent}${title}`, Text({ color: mark.color, children: [markLabel] }), suffix] : [label]
     if (entry.kind === "dir" || entry.kind === "file") {
       rows.push(Button({
-        key: `session-rail-file-entry-${encodeURIComponent(entry.path)}`, label, plain: true,
+        key: `session-rail-file-entry-${encodeURIComponent(entry.path)}`, label, children, plain: true,
         onPress: () => dispatch({ kind: "select", tree: state.id, path: entry.path }),
       }))
     }
     if (entry.kind === "link" || entry.kind === "other") {
-      rows.push(Text({ wrap: "truncate-middle", children: [label] }))
+      rows.push(Text({ wrap: "truncate-middle", children }))
     }
     if (entry.kind === "dir") {
-      rows.push(...directoryRows(ui, state, dispatch, entry.path, depth + 1))
+      rows.push(...directoryRows(ui, state, dispatch, entry.path, depth + 1, framed))
     }
-    if (preview) {
+    if (!preview) {
+      continue
+    }
+    if (!framed) {
       rows.push(...previewRows(ui, preview, `${indent}  `))
+      continue
     }
+    rows.push(renderRailCard(ui, [
+      Text({ dimColor: true, wrap: "truncate-end", children: ["プレビュー · 読み取り専用"] }),
+      ...previewRows(ui, preview, ""),
+    ], { marginLeft: indent.length }))
   }
   return rows
 }
 
-export function renderFileTab(ui: Terminal, { snapshot, dispatch }: FileTabControls, columns: number) {
+export function renderFileTab(ui: Terminal, { snapshot, dispatch }: FileTabControls, { placement, columns }: PaneLayout) {
   const { Box, Button, Text } = ui
   const reload = Button({ key: "session-rail-files-reload", label: "一覧を更新", plain: true, dimColor: true, onPress: () => dispatch({ kind: "reload" }) })
   if (snapshot.kind !== "ready") {
@@ -132,6 +155,6 @@ export function renderFileTab(ui: Terminal, { snapshot, dispatch }: FileTabContr
   if (snapshot.changes === null) {
     rows.push(Text({ dimColor: true, children: ["Git の変更印を取得できません"] }))
   }
-  rows.push(...directoryRows(ui, snapshot, dispatch, "", 0))
+  rows.push(...directoryRows(ui, snapshot, dispatch, "", 0, placement === "dock"))
   return Box({ flexDirection: "column", children: rows })
 }
