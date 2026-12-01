@@ -7,6 +7,17 @@ type Host = {
 }
 
 const TIMEOUT_MS = 2500
+const MIN_CLAUDE_DOCK_COLUMNS = 110
+const TMUX_DIVIDER_COLUMNS = 1
+export const CHANGE_PANE_COLUMNS = 30
+export const CHANGE_PANE_MIN_COLUMNS = MIN_CLAUDE_DOCK_COLUMNS + TMUX_DIVIDER_COLUMNS + CHANGE_PANE_COLUMNS
+
+type ChangePaneResult = "opened" | "too-narrow" | "zoomed" | "unavailable" | "cancelled"
+type ChangePaneRequest = {
+  cwd: string
+  text: string
+  isCurrent(): Promise<boolean>
+}
 
 const TmuxPane = {
   fromEnvironment(tmux: string | undefined, pane: string | undefined): TmuxPane | null {
@@ -15,6 +26,14 @@ const TmuxPane = {
       return null
     }
     return { socket, id: pane }
+  },
+  geometry(pane: TmuxPane, output: string): { columns: number; zoomed: boolean } | null {
+    const match = /^(%\d+) (\d+) ([01])$/.exec(output.trim())
+    const columns = Number(match?.[2])
+    if (match?.[1] !== pane.id || !Number.isSafeInteger(columns) || columns < 1) {
+      return null
+    }
+    return { columns, zoomed: match[3] === "1" }
   },
 }
 
@@ -67,6 +86,44 @@ export function createTmuxTerminal($: Host) {
         return result.exitCode === 0
       } catch {
         return false
+      }
+    },
+    async openChangeSnapshot({ cwd, text, isCurrent }: ChangePaneRequest): Promise<ChangePaneResult> {
+      if (!cwd.startsWith("/") || cwd.includes("\0")) {
+        return "unavailable"
+      }
+      try {
+        const pane = await readPane()
+        if (!pane) {
+          return "unavailable"
+        }
+        const geometryResult = await $.process.run(
+          ["tmux", "-S", pane.socket, "display-message", "-p", "-t", pane.id, "#{pane_id} #{pane_width} #{window_zoomed_flag}"],
+          { timeoutMs: TIMEOUT_MS },
+        )
+        if (geometryResult.exitCode !== 0 || geometryResult.isStdoutTruncated) {
+          return "unavailable"
+        }
+        const geometry = TmuxPane.geometry(pane, geometryResult.stdout)
+        if (!geometry) {
+          return "unavailable"
+        }
+        if (geometry.zoomed) {
+          return "zoomed"
+        }
+        if (geometry.columns < CHANGE_PANE_MIN_COLUMNS) {
+          return "too-narrow"
+        }
+        if (!(await isCurrent())) {
+          return "cancelled"
+        }
+        const result = await $.process.run(
+          ["tmux", "-S", pane.socket, "split-window", "-h", "-b", "-d", "-I", "-l", String(CHANGE_PANE_COLUMNS), "-t", pane.id],
+          { cwd, stdin: text, timeoutMs: TIMEOUT_MS },
+        )
+        return result.exitCode === 0 ? "opened" : "unavailable"
+      } catch {
+        return "unavailable"
       }
     },
   }
