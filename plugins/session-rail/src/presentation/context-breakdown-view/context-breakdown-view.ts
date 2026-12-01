@@ -29,8 +29,10 @@ export function presentContextBreakdown(
     return { kind, cells }
   }).filter(({ cells }) => cells > 0)
 
+  const compactOverview = `推計 ${formatPercent(buckets.used, window)} · ${formatTokens(buckets.used)} / ${formatTokens(window)}`
   return {
-    overview: `推計 ${formatPercent(buckets.used, window)} · ${formatTokens(buckets.used)} / ${formatTokens(window)} tokens`,
+    compactOverview,
+    overview: `${compactOverview} tokens`,
     bar,
     categories: categories.filter(({ kind }) => kind !== "deferred").map(({ kind, name, tokens }) => ({
       kind, text: `${oneLine(name)}  ${formatTokens(tokens)} · ${formatPercent(tokens, window)}`,

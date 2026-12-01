@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
-import { ROOT, harness } from "./support/rail-harness.ts"
+import { ROOT, harness, nodes, textNodes } from "./support/rail-harness.ts"
 
 const URL = "https://github.com/owner/project/pull/7"
 const DIFF = "session-rail-local-diff"
@@ -54,11 +54,13 @@ test("PR が遅くてもローカル差分は先に描画し、数値とリン�
 
   const dock = await rail.render("dock")
   assert.ok(dock.includes("+2 / −1"))
-  assert.ok(dock.includes("PR 差分 +301 / −4 · CI 成功"))
+  assert.ok(dock.includes("PR差分 +301 / −4"))
+  assert.ok(dock.includes("CI 成功"))
   assert.deepEqual(links(await rail.renderTree("dock")), [URL])
   const inline = await rail.render("inline")
   assert.ok(inline.includes("変更  +2 / −1 · 未追跡 1件"))
-  assert.ok(inline.includes("PR #7 · +301 / −4 · CI 成功"))
+  assert.ok(inline.includes("PR #7"))
+  assert.ok(inline.includes("· +301 / −4 · CI 成功"))
   assert.deepEqual(links(await rail.renderTree("inline")), [URL])
   assert.equal(rail.api.ghCalls.length, 1)
 })
@@ -66,7 +68,7 @@ test("PR が遅くてもローカル差分は先に描画し、数値とリン�
 test("PR がない場合と GitHub CLI で取得できない場合を区別する", async () => {
   const rail = harness()
   await open(rail)
-  assert.ok((await rail.render("dock")).includes("このブランチに対応する PR はありません"))
+  assert.ok((await rail.render("dock")).includes("このブランチにPRはありません"))
   rail.api.sessionState.gh = { ...rail.api.sessionState.gh, exitCode: 4, stderr: "authentication required" }
   await rail.fire("turn.complete", {})
   await setImmediate()
@@ -74,8 +76,51 @@ test("PR がない場合と GitHub CLI で取得できない場合を区別す�
   const lines = await rail.render("dock")
   assert.ok(lines.includes("PR を取得できません"))
   assert.ok(lines.includes("+2 / −1"))
-  assert.ok(!lines.includes("このブランチに対応する PR はありません"))
+  assert.ok(!lines.includes("このブランチにPRはありません"))
   assert.deepEqual(links(await rail.renderTree("dock")), [])
+})
+
+test("右ペインとインラインでローカルと PR の増減を同じ色にし、CI 成功を区別する", async () => {
+  const rail = harness()
+  rail.api.sessionState.gh = { ...rail.api.sessionState.gh, exitCode: 0, stdout: JSON.stringify(pr), stderr: "" }
+  await open(rail)
+  for (const placement of ["dock", "inline"] as const) {
+    const texts = textNodes(await rail.renderTree(placement))
+    for (const [label, backgroundColor] of [["+2", "diffAdded"], ["−1", "diffRemoved"], ["+301", "diffAdded"], ["−4", "diffRemoved"]]) {
+      assert.equal(texts.find(({ children }) => children?.[0] === label)?.backgroundColor, backgroundColor)
+    }
+    assert.equal(texts.find(({ children }) => children?.[0] === "CI 成功")?.color, "success")
+  }
+})
+
+test("右ペインとインラインは URL を表示せず、PR 番号だけをリンクにする", async () => {
+  const rail = harness()
+  rail.api.sessionState.gh = { ...rail.api.sessionState.gh, exitCode: 0, stdout: JSON.stringify(pr), stderr: "" }
+  await open(rail)
+
+  for (const placement of ["dock", "inline"] as const) {
+    const tree = await rail.renderTree(placement)
+    const [link, ...others] = nodes(tree).filter(({ type }) => type === "Link")
+    assert.ok(link)
+    assert.deepEqual(others, [])
+    assert.equal(link.href, URL)
+    assert.equal(link.children?.length, 1)
+    const [label] = textNodes(link)
+    assert.deepEqual(label?.children, ["PR #7"])
+    assert.equal(label?.underline, true)
+    const oneLine = nodes(tree).find(({ height, overflow }) => height === 1 && overflow === "hidden")
+    assert.ok(oneLine)
+    assert.equal(oneLine.width, "PR #7".length)
+    assert.ok(nodes(oneLine).includes(link))
+    assert.ok(!(await rail.render(placement)).some((line) => line.includes(URL)))
+  }
+
+  const tree = await rail.renderTree("dock")
+  const changes = nodes(tree).find((node) => node.borderStyle === "round" && textNodes(node)[0]?.children?.[0] === "変更")
+  assert.ok(changes)
+  assert.equal(nodes(changes).filter(({ borderStyle }) => borderStyle).length, 1)
+  assert.ok(textNodes(changes).some(({ children }) => children?.[0] === "─".repeat(36)))
+  assert.deepEqual(links(changes), [URL])
 })
 
 test("PR の取得中にブランチを切り替えたら古いカードは表示しない", async () => {

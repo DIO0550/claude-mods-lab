@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
 import type { FsEntry, VcsStatusResult } from "claude-code"
-import { CWD, ROOT, harness } from "./support/rail-harness.ts"
+import { CWD, ROOT, harness, nodes, textNodes } from "./support/rail-harness.ts"
 
 const FILES = "session-rail-tab-files"
 const OVERVIEW = "session-rail-tab-overview"
@@ -46,7 +46,7 @@ function fileHarness() {
     assert.equal(as, "bytes")
     assert.equal(offset, 0)
     reads.push({ path, length })
-    return { base64: Buffer.from(path.endsWith(".dat") ? "\0binary" : "hello 日本語\nsecond line\n").toString("base64") }
+    return { base64: Buffer.from(path.endsWith(".dat") ? "\0binary" : "hello 日本語\n\n\tsecond line\n").toString("base64") }
   }
 
   return {
@@ -88,12 +88,57 @@ test("現在の worktree を起点に、開いたフォルダの直下と選ん�
   await rail.press(entryKey("src/index.ts"))
   const preview = await rail.render("dock")
   assert.ok(preview.includes("  ▾ index.ts [M]"))
-  assert.ok(preview.includes("    hello 日本語"))
+  assert.ok(preview.includes("hello 日本語"))
   assert.deepEqual(rail.reads, [{ path: `${CWD}/index.ts`, length: 4097 }])
   await rail.press(entryKey("src"))
   assert.ok(!(await rail.render("dock")).some((row) => row.includes("index.ts") || row.includes("hello")))
   assert.deepEqual(rail.api.commandRuns, [])
   assert.deepEqual(rail.api.viewChanges, [])
+})
+
+test("右ペインは選んだファイル本文だけを囲い、空行とインデントを保つ", async () => {
+  const rail = fileHarness()
+  await rail.open()
+  await rail.press(FILES)
+  await rail.press(entryKey("src"))
+  assert.ok(!nodes(await rail.renderTree("dock")).some(({ borderStyle }) => borderStyle))
+
+  await rail.press(entryKey("src/index.ts"))
+  const [card, ...otherCards] = nodes(await rail.renderTree("dock")).filter(({ borderStyle }) => borderStyle === "round")
+  assert.ok(card)
+  assert.deepEqual(otherCards, [])
+  assert.equal(card.marginLeft, 2)
+  assert.deepEqual(textNodes(card).map(({ children }) => children?.[0]), [
+    "プレビュー · 読み取り専用", "hello 日本語", " ", "    second line",
+  ])
+  const inline = await rail.render("inline")
+  assert.ok(inline.includes("    hello 日本語"))
+  assert.ok(!inline.includes("プレビュー · 読み取り専用"))
+  assert.ok(!nodes(await rail.renderTree("inline")).some(({ borderStyle }) => borderStyle))
+
+  await rail.press(entryKey("src/index.ts"))
+  assert.ok(!nodes(await rail.renderTree("dock")).some(({ borderStyle }) => borderStyle))
+})
+
+test("変更印は色だけに頼らず、フォルダとファイルの状態を文字でも残す", async () => {
+  const rail = fileHarness()
+  rail.folders.get(ROOT)?.push(entry("added.ts"), entry("untracked.ts"), entry("conflict.ts"))
+  rail.api.vcs.status = async () => ({
+    changes: [
+      { path: "src/index.ts", state: "modified" },
+      { path: "added.ts", state: "added" },
+      { path: "untracked.ts", state: "untracked" },
+      { path: "conflict.ts", state: "conflict" },
+    ],
+    unpublished: 0,
+  })
+  await rail.open()
+  await rail.press(FILES)
+  await rail.press(entryKey("src"))
+  const texts = textNodes(await rail.renderTree("dock"))
+  for (const [label, color] of [[" [変更あり]", "warning"], [" [M]", "warning"], [" [A]", "success"], [" [?]", "suggestion"], [" [U]", "error"]]) {
+    assert.equal(texts.find(({ children }) => children?.[0] === label)?.color, color)
+  }
 })
 
 test("変更印の応答を待たずフォルダを開け、Git 管理外では読み込まない", async () => {
@@ -125,10 +170,10 @@ test("worktree の外へ解決されたファイルを読まず、バイナリ�
   await rail.press(FILES)
   await rail.press(entryKey("src"))
   await rail.press(entryKey("src/index.ts"))
-  assert.ok((await rail.render("dock")).includes("    このファイルを読み取れません"))
+  assert.ok((await rail.render("dock")).includes("このファイルを読み取れません"))
   assert.deepEqual(rail.reads, [])
   await rail.press(entryKey("src/binary.dat"))
-  assert.ok((await rail.render("dock")).includes("    UTF-8 のテキストのみプレビューできます"))
+  assert.ok((await rail.render("dock")).includes("UTF-8 のテキストのみプレビューできます"))
   assert.deepEqual(rail.reads, [{ path: `${CWD}/binary.dat`, length: 4097 }])
 })
 
@@ -163,7 +208,7 @@ test("別のタブから戻っても開いていたフォルダとファイル�
   await rail.press(FILES)
   await rail.press(entryKey("src"))
   await rail.press(entryKey("src/index.ts"))
-  assert.ok((await rail.render("dock")).includes("    hello 日本語"))
+  assert.ok((await rail.render("dock")).includes("hello 日本語"))
   await rail.press(OVERVIEW)
   await rail.press(SUBAGENTS)
   const read = rail.api.fs.read
@@ -227,7 +272,7 @@ test("変更ありだけに切り替え、開いていた変更ファイルを�
   await rail.press(FILES)
   const restored = await rail.render("dock")
   assert.ok(restored.includes("すべて表示"))
-  assert.ok(restored.includes("    hello 日本語"))
+  assert.ok(restored.includes("hello 日本語"))
   assert.ok(!restored.includes("  · binary.dat"))
   assert.equal(rail.reads.length, 2)
 
@@ -246,7 +291,7 @@ test("別タブから戻る際に Git の状態が取れなくても、全件表
   await rail.press(FILTER)
   await rail.press(entryKey("src"))
   await rail.press(entryKey("src/index.ts"))
-  assert.ok((await rail.render("dock")).includes("    hello 日本語"))
+  assert.ok((await rail.render("dock")).includes("hello 日本語"))
   await rail.press(OVERVIEW)
 
   rail.api.vcs.status = async () => { throw new Error("status unavailable") }

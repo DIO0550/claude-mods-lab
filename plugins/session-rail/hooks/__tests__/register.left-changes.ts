@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
-import { harness } from "./support/rail-harness.ts"
+import { harness, nodes, textNodes } from "./support/rail-harness.ts"
 
 const BUTTON = "session-rail-left-changes"
 const LABEL = "左に変更一覧 (tmux)"
@@ -70,6 +70,31 @@ test("幅が足りない場合や Git が失敗した場合は分割せずに理
   assert.ok(rail.api.toasts[0]?.includes("141 列"))
   assert.equal(rail.api.toasts[1], "変更ファイルを取得できません。")
   assert.ok(rail.tmux.every(({ args }) => !args.includes("split-window")))
+})
+
+test("左の変更一覧は同じ変更カード内のローカル操作に置き、PR とは区切る", async () => {
+  const rail = withTmux()
+  const url = "https://github.com/owner/project/pull/7"
+  rail.api.sessionState.gh = response(JSON.stringify({
+    number: 7, title: "PR title", url, additions: 3, deletions: 1,
+    state: "OPEN", isDraft: false, headRefName: "feature/rail", statusCheckRollup: [],
+  }))
+  await rail.fire("command.run", {})
+  await setImmediate()
+
+  const card = nodes(await rail.renderTree("dock")).find((node) =>
+    node.borderStyle === "round" && textNodes(node)[0]?.children?.[0] === "変更",
+  )
+  assert.ok(card)
+  const parts = nodes(card)
+  const diff = parts.findIndex(({ key }) => key === "session-rail-local-diff")
+  const left = parts.findIndex(({ key }) => key === BUTTON)
+  const rule = parts.findIndex(({ type, children }) => type === "Text" && children?.[0] === "─".repeat(36))
+  const pr = parts.findIndex(({ type, href }) => type === "Link" && href === url)
+  assert.ok(diff >= 0 && diff < left && left < rule && rule < pr)
+  assert.ok(!nodes(await rail.renderTree("inline")).some(({ key }) => key === BUTTON))
+  assert.deepEqual(rail.changes, [])
+  assert.equal(rail.tmux.length, 1)
 })
 
 test("取得中の連打や作業先の切り替えで新しい左ペインを作らない", async () => {

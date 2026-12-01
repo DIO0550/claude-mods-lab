@@ -9,6 +9,16 @@ test("PR の差分として表示し、改行を含むタイトルは 1 行に�
   })
   assert.deepEqual(view, {
     title: "PR�タイトル", url: "https://github.com/owner/project/pull/7",
-    link: "PR #7 · ドラフト", detail: "PR 差分 +301 / −0 · CI 取得不可", compact: "PR #7 · +301 / −0 · CI 取得不可",
+    id: "PR #7", phase: { label: "ドラフト", color: "inactive" },
+    lineDiff: { added: 301, deleted: 0 }, checks: { label: "CI 取得不可", color: "inactive" },
   })
+})
+
+test("マージ済みの状態と失敗した CI を独立した色で表示する", () => {
+  const { phase, checks } = presentPullRequest({
+    number: 7, title: "PR タイトル", url: "https://github.com/owner/project/pull/7",
+    additions: 1, deletions: 2, phase: "merged", ci: "failure",
+  })
+  assert.deepEqual(phase, { label: "マージ済み", color: "merged" })
+  assert.deepEqual(checks, { label: "CI 失敗", color: "error" })
 })
