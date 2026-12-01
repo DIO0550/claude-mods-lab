@@ -65,7 +65,7 @@ test("幅がちょうど足りるとき、元のペインを選んだまま左�
   const cwd = "/worktree/変更 #1;"
   const text = "変更ファイル\r\n?? 変更.txt"
 
-  assert.equal(await terminal.openChangeSnapshot({ cwd, text, isCurrent: async () => true }), "opened")
+  assert.equal(await terminal.openLeftSnapshot({ cwd, text, isCurrent: async () => true }), "opened")
   assert.deepEqual(calls, [{
     args: ["tmux", "-S", SOCKET, "display-message", "-p", "-t", PANE, "#{pane_id} #{pane_width} #{window_zoomed_flag}"],
     cwd: undefined,
@@ -87,13 +87,13 @@ test("幅不足・ズーム中・別ペインの応答では分割しない", as
     ["%73 170\n", "unavailable"],
   ] as const) {
     const { terminal, calls } = fixture(values, { ...result, stdout })
-    assert.equal(await terminal.openChangeSnapshot({ cwd: "/project", text: "変更なし", isCurrent: async () => true }), expected)
+    assert.equal(await terminal.openLeftSnapshot({ cwd: "/project", text: "変更なし", isCurrent: async () => true }), expected)
     assert.equal(calls.length, 1)
   }
 })
 
 test("分割直前に作業先が無効になった場合は何も開かない", async () => {
   const { terminal, calls } = fixture(values, { ...result, stdout: "%73 158 0\n" })
-  assert.equal(await terminal.openChangeSnapshot({ cwd: "/project", text: "変更なし", isCurrent: async () => false }), "cancelled")
+  assert.equal(await terminal.openLeftSnapshot({ cwd: "/project", text: "変更なし", isCurrent: async () => false }), "cancelled")
   assert.equal(calls.length, 1)
 })

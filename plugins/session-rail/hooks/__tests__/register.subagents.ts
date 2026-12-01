@@ -2,21 +2,14 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
 import type { AgentInfo, SessionUsage } from "claude-code"
-import { CWD, harness, nodes, textNodes } from "./support/rail-harness.ts"
+import { harness, nodes, textNodes } from "./support/rail-harness.ts"
+import { agent } from "./support/subagent.ts"
 
 const OVERVIEW = "session-rail-tab-overview"
 const AGENTS = "session-rail-tab-subagents"
 const REFRESH = "session-rail-subagents-refresh"
 
 type Rail = ReturnType<typeof harness>
-
-function agent(id: string, overrides: Partial<AgentInfo> = {}): AgentInfo {
-  return {
-    id, type: "Explore", description: "更新処理の確認", label: "差分を比較しています", kind: "local_agent",
-    status: "running", taskStatus: "running", startTime: 0, cwd: CWD, tokenCount: 0, tokenSamples: [], hasRow: true,
-    ...overrides,
-  }
-}
 
 async function open(rail: Rail): Promise<void> {
   await rail.fire("command.run", {})
