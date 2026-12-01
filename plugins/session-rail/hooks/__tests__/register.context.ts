@@ -45,7 +45,7 @@ test("展開時だけ内訳を取得し、折りたたむと通常の使用量�
   const rail = harness()
   rail.api.sessionState.breakdown = breakdown
   await open(rail)
-  assert.ok((await rail.render("dock")).includes("21% · 42,000 / 200,000 tokens"))
+  assert.match((await rail.render("dock")).join("\n"), /^21%\n42,000 \/ 200,000 tokens$/m)
   assert.deepEqual(rail.api.usageCalls, [undefined])
   const gitCalls = rail.api.gitCalls.length
 
@@ -62,7 +62,7 @@ test("展開時だけ内訳を取得し、折りたたむと通常の使用量�
   assert.equal(rail.api.gitCalls.length, gitCalls)
 
   await press(rail, TOGGLE)
-  assert.ok((await rail.render("dock")).includes("21% · 42,000 / 200,000 tokens"))
+  assert.match((await rail.render("dock")).join("\n"), /^21%\n42,000 \/ 200,000 tokens$/m)
   assert.equal(rail.api.usageCalls.length, 2)
 })
 
@@ -72,7 +72,7 @@ test("内訳がなくても通常の使用量と他の項目を残し、/context
   await press(rail, TOGGLE)
   const text = await rail.render("dock")
   assert.ok(text.includes("内訳を取得できません · /context で確認"))
-  assert.ok(text.includes("21% · 42,000 / 200,000 tokens"))
+  assert.match(text.join("\n"), /^21%\n42,000 \/ 200,000 tokens$/m)
   assert.ok(text.includes("変更"))
 })
 

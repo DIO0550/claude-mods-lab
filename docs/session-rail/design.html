@@ -650,21 +650,28 @@
     .ex-tabs-bar label:hover { background: #35473b; }
     #ex-tab-overview:checked ~ .preview .ex-tabs-bar label[for=ex-tab-overview],
     #ex-tab-agents:checked ~ .preview .ex-tabs-bar label[for=ex-tab-agents],
-    #ex-tab-files:checked ~ .preview .ex-tabs-bar label[for=ex-tab-files] {
+    #ex-tab-files:checked ~ .preview .ex-tabs-bar label[for=ex-tab-files],
+    #ex-tab-tasks:checked ~ .preview .ex-tabs-bar label[for=ex-tab-tasks] {
       color: var(--terminal-ink);
-      background: #405644;
+      background: #46534b;
       font-weight: 750;
+      text-decoration: underline;
+      text-decoration-thickness: 2px;
+      text-underline-offset: 4px;
     }
     #ex-tab-overview:focus-visible ~ .preview .ex-tabs-bar label[for=ex-tab-overview],
     #ex-tab-agents:focus-visible ~ .preview .ex-tabs-bar label[for=ex-tab-agents],
-    #ex-tab-files:focus-visible ~ .preview .ex-tabs-bar label[for=ex-tab-files] {
+    #ex-tab-files:focus-visible ~ .preview .ex-tabs-bar label[for=ex-tab-files],
+    #ex-tab-tasks:focus-visible ~ .preview .ex-tabs-bar label[for=ex-tab-tasks] {
       outline: 2px solid #d7f3cc;
       outline-offset: 2px;
     }
-    #ex-tabs:checked ~ .preview .ex-agents, #ex-tabs:checked ~ .preview .ex-files { display: none; }
+    .ex-tasks, #ex-tabs:checked ~ .preview .ex-agents, #ex-tabs:checked ~ .preview .ex-files { display: none; }
     #ex-tabs:checked ~ #ex-tab-overview:checked ~ .preview .ex-summary,
     #ex-tabs:checked ~ #ex-tab-agents:checked ~ .preview .ex-agents,
-    #ex-tabs:checked ~ #ex-tab-files:checked ~ .preview .ex-files { display: block; border-top: 0; }
+    #ex-tabs:checked ~ #ex-tab-files:checked ~ .preview .ex-files,
+    #ex-tabs:checked ~ #ex-tab-tasks:checked ~ .preview .ex-tasks { display: block; border-top: 0; }
+    .ex-tasks p { color: var(--terminal-muted); font-size: 11px; }
     .section { padding-top: 40px; }
     .section h2 { margin: 0 0 8px; font-size: clamp(19px, 2.4vw, 24px); line-height: 1.35; letter-spacing: -.015em; }
     .section-copy { color: var(--muted); max-width: 75ch; margin-bottom: 13px; font-size: 14px; }
@@ -919,6 +926,7 @@
         <input class="scene-input ex-view-input" type="radio" name="explorer-tab" id="ex-tab-overview" checked>
         <input class="scene-input ex-view-input" type="radio" name="explorer-tab" id="ex-tab-agents">
         <input class="scene-input ex-view-input" type="radio" name="explorer-tab" id="ex-tab-files">
+        <input class="scene-input ex-view-input" type="radio" name="explorer-tab" id="ex-tab-tasks">
         <div class="demo-bar">
           <div class="scene-picker">
             <label for="ex-tabs">右タブ（現行）</label>
@@ -940,6 +948,7 @@
                   <label for="ex-tab-overview">概要</label>
                   <label for="ex-tab-agents">サブエージェント</label>
                   <label for="ex-tab-files">ファイル</label>
+                  <label for="ex-tab-tasks">タスク</label>
                 </div>
                 <div class="ex-summary ex-block">
                   <div class="env-line"><strong>DIO0550/design-composer</strong></div>
@@ -972,6 +981,10 @@
                     <li><details class="file-peek"><summary><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><code>README.md</code></summary><div class="file-description">プロジェクトの説明。変更なし。</div></details></li>
                   </ul>
                 </section>
+                <section class="ex-tasks ex-block" aria-labelledby="explore-tasks-title">
+                  <h4 id="explore-tasks-title"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg>バックグラウンドタスク</h4>
+                  <p>応答終了時の一覧をまだ受け取っていません</p>
+                </section>
               </aside>
               <div class="chat" aria-label="会話のサンプル">
                 <div class="shell">$ claude</div>
@@ -990,7 +1003,7 @@
             </div>
           </div>
         </div>
-        <p class="below-preview">サブエージェントの行やフォルダは展開できます。右タブでは「概要」「サブエージェント」「ファイル」を切り替えられます。</p>
+        <p class="below-preview">選択中のタブは背景色・太字・下線で表示します。右タブでは「概要」「サブエージェント」「ファイル」「タスク」を切り替えられます。</p>
       </fieldset>
     </section>
 

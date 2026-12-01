@@ -8,19 +8,19 @@ export function renderBackgroundTaskTab(
   { Box, Text }: Pick<Elements["terminal"], "Box" | "Text">,
   snapshot: BackgroundTaskSnapshot,
 ) {
-  const title = Text({ bold: true, children: ["バックグラウンドタスク"] })
+  const title = Text({ weight: "semibold", children: ["バックグラウンドタスク"] })
   if (snapshot.kind === "not-observed") {
-    return Box({ flexDirection: "column", children: [title, Text({ children: ["応答終了時の一覧をまだ受け取っていません"] })] })
+    return Box({ flexDirection: "column", children: [title, Text({ dimColor: true, children: ["応答終了時の一覧をまだ受け取っていません"] })] })
   }
   if (snapshot.kind === "unavailable") {
-    return Box({ flexDirection: "column", children: [title, Text({ children: ["タスク一覧を取得できません"] })] })
+    return Box({ flexDirection: "column", children: [title, Text({ dimColor: true, children: ["タスク一覧を取得できません"] })] })
   }
   const rows = snapshot.tasks.map((task) => Text({
     wrap: "truncate-middle",
     children: [`${STATUS_LABELS[task.status]} · ${KIND_LABELS[task.kind]} · ${task.description}`],
   }))
   if (rows.length === 0) {
-    rows.push(Text({ children: ["対象のタスクはありません"] }))
+    rows.push(Text({ dimColor: true, children: ["対象のタスクはありません"] }))
   }
   return Box({ flexDirection: "column", children: [
     title,

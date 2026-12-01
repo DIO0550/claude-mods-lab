@@ -1,4 +1,3 @@
-import type { Elements } from "claude-code"
 import type { BackgroundTaskSnapshot } from "../application/background-task-state/background-task-state.ts"
 import type { ContextAction, ContextBreakdownSnapshot } from "../application/context-breakdown-state/context-breakdown-state.ts"
 import type { PullRequestSnapshot } from "../application/pull-request-state/pull-request-state.ts"
@@ -8,12 +7,11 @@ import { renderBackgroundTaskTab } from "./background-task-tab/background-task-t
 import { presentContextBreakdown } from "./context-breakdown-view/context-breakdown-view.ts"
 import { renderFileTab, type FileTabControls } from "./file-tab/file-tab.ts"
 import { presentPullRequest } from "./pull-request-view/pull-request-view.ts"
-import { presentRail } from "./rail-view/rail-view.ts"
+import { renderRailRule, renderRailTabs, type TerminalElements, type TerminalNode } from "./rail-chrome.ts"
+import { presentRail, type ChangesDetail, type ContextDetail, type EnvironmentDetail } from "./rail-view/rail-view.ts"
 import { renderSideChat, SIDE_CHAT_LABEL } from "./side-chat/side-chat.ts"
 import { renderSubagentTab, type SubagentTabControls } from "./subagent-tab/subagent-tab.ts"
 
-type TerminalElements = Pick<Elements["terminal"], "Box" | "Text" | "Button" | "Link" | "Input">
-type TerminalNode = ReturnType<TerminalElements[keyof TerminalElements]>
 type ContextView = ReturnType<typeof presentContextBreakdown>
 type ContextControls = { snapshot: ContextBreakdownSnapshot; dispatch(action: ContextAction): void }
 type ChangesControls = { pullRequest: PullRequestSnapshot; openLocalDiff?: () => Promise<void> }
@@ -33,14 +31,6 @@ type RailControls = OverviewControls & {
     backgroundTasks: BackgroundTaskSnapshot
   }
 }
-
-const TABS = [
-  { tab: "overview", label: "概要" },
-  { tab: "subagents", label: "サブエージェント" },
-  { tab: "files", label: "ファイル" },
-  { tab: "tasks", label: "タスク" },
-] as const
-const TAB_ROW_MIN_COLUMNS = 40
 
 const CATEGORY_COLORS = { used: "#78c98a", buffer: "#e0b45b", free: "#809099", deferred: "#a1a6a6" }
 
@@ -93,6 +83,7 @@ function renderContextControls(ui: TerminalElements, controls: ContextControls |
     key: "session-rail-context-toggle",
     label: snapshot.kind === "collapsed" ? "▸ 内訳を表示" : "▾ 内訳を閉じる",
     plain: true,
+    dimColor: true,
     onPress: () => dispatch({ kind: "toggle" }),
   })]
   if (snapshot.kind === "loading") {
@@ -135,11 +126,72 @@ function renderChangesControls(
     return rows
   }
   rows.push(
-    Link({ href: view.url, label: view.link }),
-    Text({ wrap: "truncate-middle", children: [view.title] }),
-    Text({ children: [view.detail] }),
+    Text({ wrap: "truncate-end", children: [Link({ href: view.url, label: view.link })] }),
+    Text({ wrap: "truncate-end", children: [view.title] }),
+    Text({ dimColor: true, wrap: "truncate-end", children: [view.detail] }),
   )
   return rows
+}
+
+function renderEnvironment({ Box, Text }: TerminalElements, { name, facts, status }: EnvironmentDetail, columns: number): TerminalNode[] {
+  const rows: TerminalNode[] = []
+  if (name) {
+    rows.push(Text({ weight: "semibold", wrap: "truncate-middle", children: [name] }))
+  }
+  for (const { label, value } of facts) {
+    const caption = Text({ dimColor: true, children: [label] })
+    const content = Text({ wrap: "truncate-middle", children: [value] })
+    if (columns < 22) {
+      rows.push(caption, content)
+      continue
+    }
+    rows.push(Box({ flexDirection: "row", children: [
+      Box({ width: 10, flexShrink: 0, children: [caption] }),
+      Box({ minWidth: 0, flexShrink: 1, children: [content] }),
+    ] }))
+  }
+  if (status) {
+    rows.push(Text({ dimColor: true, children: [status] }))
+  }
+  return rows
+}
+
+function renderContextSummary({ Box, Text }: TerminalElements, context: ContextDetail, columns: number): TerminalNode[] {
+  if (context.kind === "status") {
+    return [Text({ dimColor: true, children: [context.message] })]
+  }
+  const width = Math.min(40, columns)
+  const used = Math.max(0, Math.min(width, Math.round(width * context.percent / 100)))
+  const percent = Text({ weight: "semibold", children: [`${context.percent}%`] })
+  const tokens = Text({ dimColor: true, wrap: "truncate-end", children: [context.tokens] })
+  return [
+    Box({ flexDirection: columns >= 32 ? "row" : "column", justifyContent: "space-between", children: [percent, tokens] }),
+    Box({ flexDirection: "row", children: [
+      ...(used > 0 ? [Text({ color: "claude", children: ["━".repeat(used)] })] : []),
+      ...(used < width ? [Text({ color: "subtle", children: ["━".repeat(width - used)] })] : []),
+    ] }),
+  ]
+}
+
+function renderDockSection(
+  { Box, Text }: TerminalElements,
+  label: string,
+  rows: readonly TerminalNode[],
+  lineDiff?: ChangesDetail["lineDiff"],
+) {
+  const heading = Text({ weight: "semibold", children: [label] })
+  if (!lineDiff) {
+    return Box({ flexDirection: "column", children: [heading, ...rows] })
+  }
+  const stats = Text({ wrap: "truncate-end", children: [
+    Text({ color: "success", children: [`+${lineDiff.added}`] }),
+    Text({ dimColor: true, children: [" / "] }),
+    Text({ color: "error", children: [`−${lineDiff.deleted}`] }),
+  ] })
+  return Box({ flexDirection: "column", children: [
+    Box({ flexDirection: "row", justifyContent: "space-between", gap: 1, children: [heading, stats] }),
+    ...rows,
+  ] })
 }
 
 function renderOverview(
@@ -176,7 +228,7 @@ function renderOverview(
     }))
   }
 
-  if (placement !== "dock") {
+  if (placement === "inline") {
     const sections = [environment, { ...context, compact: view?.overview ?? context.compact }, changes]
     const rows = sections.map(({ label, compact }) =>
       Text({ wrap: "truncate-middle", children: [`${label}  ${compact}`] }),
@@ -184,40 +236,52 @@ function renderOverview(
     return Box({ flexDirection: "column", children: [...rows, ...actions, ...changesRows, ...contextRows] })
   }
 
-  function section(label: string, detail: readonly string[], extra: readonly TerminalNode[] = []) {
-    return Box({
-      flexDirection: "column",
-      children: [Text({ bold: true, children: [label] }), ...detail.map((line) => Text({ children: [line] })), ...extra],
-    })
+  const contextSummary = view ? [Text({ wrap: "truncate-end", children: [view.overview] })] : renderContextSummary(ui, context.detail, columns)
+  const changesSummary = [Text({ wrap: "truncate-end", children: [changes.detail.summary] })]
+  if (changes.detail.note) {
+    changesSummary.push(Text({ dimColor: true, wrap: "truncate-end", children: [changes.detail.note] }))
   }
-  return Box({ flexDirection: "column", gap: 1, children: [
-    section(environment.label, environment.detail, actions),
-    section(context.label, view ? [view.overview] : context.detail, contextRows),
-    section(changes.label, changes.detail, changesRows),
+  return Box({ flexDirection: "column", children: [
+    renderDockSection(ui, environment.label, renderEnvironment(ui, environment.detail, columns)),
+    renderRailRule(ui, columns),
+    renderDockSection(ui, context.label, [...contextSummary, ...contextRows]),
+    renderRailRule(ui, columns),
+    renderDockSection(ui, changes.label, [...changesSummary, ...changesRows], changes.detail.lineDiff),
+    ...(actions.length > 0 ? [renderRailRule(ui, columns), renderDockSection(ui, "操作", actions)] : []),
   ] })
 }
 
-export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapshot: RailSnapshot, controls?: RailControls) {
-  if (!controls) {
-    return renderOverview(ui, layout, snapshot)
-  }
-  const { Box, Button } = ui
-  const { tabs } = controls
-  const direction = layout.columns < TAB_ROW_MIN_COLUMNS ? "column" : "row"
-  const header = Box({ flexDirection: direction, gap: direction === "row" ? 1 : 0, children: TABS.map(({ tab, label }) => Button({
-    key: `session-rail-tab-${tab}`,
-    label: tabs.active === tab ? `● ${label}` : label,
-    plain: true,
-    onPress: () => tabs.select(tab),
-  })) })
-  switch (tabs.active) {
+function renderTabBody(ui: TerminalElements, layout: PaneLayout, snapshot: RailSnapshot, controls?: RailControls) {
+  const tabs = controls?.tabs
+  switch (tabs?.active) {
     case "files":
-      return Box({ flexDirection: "column", children: [header, renderFileTab(ui, tabs.files, layout.columns)] })
+      return renderFileTab(ui, tabs.files, layout.columns)
     case "subagents":
-      return Box({ flexDirection: "column", children: [header, renderSubagentTab(ui, tabs.subagents)] })
+      return renderSubagentTab(ui, tabs.subagents)
     case "tasks":
-      return Box({ flexDirection: "column", children: [header, renderBackgroundTaskTab(ui, tabs.backgroundTasks)] })
-    case "overview":
-      return Box({ flexDirection: "column", children: [header, renderOverview(ui, layout, snapshot, controls)] })
+      return renderBackgroundTaskTab(ui, tabs.backgroundTasks)
+    default:
+      return renderOverview(ui, layout, snapshot, controls)
   }
+}
+
+export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapshot: RailSnapshot, controls?: RailControls) {
+  const { Box, Text } = ui
+  const paddingX = layout.columns >= 20 ? 1 : 0
+  const content = { ...layout, columns: Math.max(0, layout.columns - paddingX * 2) }
+  const dock = layout.placement === "dock"
+  const rows: TerminalNode[] = []
+  if (dock) {
+    rows.push(Box({ paddingX, children: [Text({ weight: "semibold", children: ["セッション"] })] }))
+  }
+  if (controls) {
+    // タブラベルの左右に余白があるので、外側の余白は重ねない。
+    rows.push(renderRailTabs(ui, layout.columns, controls.tabs))
+  }
+  // インラインはホストの枠があり、操作ボタンを初期表示の行数に収める。
+  rows.push(Box({ flexDirection: "column", paddingX, children: [
+    ...(dock ? [renderRailRule(ui, content.columns)] : []),
+    renderTabBody(ui, content, snapshot, controls),
+  ] }))
+  return Box({ flexDirection: "column", children: rows })
 }

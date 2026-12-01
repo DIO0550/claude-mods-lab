@@ -70,7 +70,6 @@ test("現在の worktree を起点に、開いたフォルダの直下と選ん�
   assert.deepEqual(rail.statuses, [])
   await rail.press(FILES, "inline")
   const root = await rail.render("dock")
-  assert.ok(root.includes("● ファイル"))
   assert.ok(root.includes(ROOT))
   assert.ok(root.includes("▸ src/ [変更あり]"))
   assert.ok(root.includes("linked-dir (リンク)"))
