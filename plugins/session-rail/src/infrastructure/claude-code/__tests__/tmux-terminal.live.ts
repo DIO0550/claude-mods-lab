@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
+import { setTimeout } from "node:timers/promises"
+import { fileURLToPath } from "node:url"
 import type { ProcessRunInit } from "claude-code"
 import { createTmuxTerminal } from "../tmux-terminal.ts"
 
@@ -75,4 +77,31 @@ test("実 tmux で左の表示・更新・幅・フォーカス維持を確認�
   const reopened = await terminal.openLeftSnapshot({ ...request, previous: result.pane })
   assert.ok(reopened.kind === "shown")
   assert.notEqual(reopened.pane.id, leftId)
+
+  const script = fileURLToPath(new URL("../../tmux-explorer/explorer.mjs", import.meta.url))
+  const interactive = await terminal.openLeftSnapshot({
+    ...request, previous: reopened.pane,
+    interactive: {
+      program: [process.execPath, script],
+      frame: { revision: 9, lines: ["Explorer", "src/", "README.md"], selectable: [1, 2] },
+    },
+  })
+  assert.ok(interactive.kind === "shown")
+  assert.equal(interactive.pane.id, reopened.pane.id)
+  const viewer = interactive.pane.id
+  async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const value = await read()
+      if (value !== undefined) {
+        return value
+      }
+      await setTimeout(50)
+    }
+    return assert.fail("左の補助プログラムが準備できませんでした")
+  }
+  await until(async () => tmux("capture-pane", "-p", "-t", viewer).includes("> src/") ? true : undefined)
+  tmux("send-keys", "-t", viewer, "Down", "Enter")
+  const selected = await until(async () => (await terminal.readViewerChoice(interactive.pane))?.choice ?? undefined)
+  assert.deepEqual(selected, { revision: 9, row: 2, sequence: 1 })
+  assert.equal(tmux("display-message", "-p", "-t", "rail", "#{pane_id}"), origin)
 })

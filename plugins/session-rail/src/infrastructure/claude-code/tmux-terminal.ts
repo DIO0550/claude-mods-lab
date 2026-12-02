@@ -1,4 +1,5 @@
 import type { EngineInterface } from "claude-code"
+import { VIEWER_CHOICE, VIEWER_FRAME, ViewerChoice, viewerSignal, type ViewerFrame } from "./left-viewer.ts"
 
 type TmuxPane = { socket: string; serverPid: string; id: string }
 type PaneGeometry = { window: string; columns: number; zoomed: boolean; left: number; top: number }
@@ -15,14 +16,16 @@ const CLEAR_PREVIEW = "\x1b[2J\x1b[H"
 export const LEFT_PANE_COLUMNS = 30
 export const LEFT_PANE_MIN_COLUMNS = MIN_CLAUDE_DOCK_COLUMNS + TMUX_DIVIDER_COLUMNS + LEFT_PANE_COLUMNS
 
-export type LeftSnapshotPane = { owner: TmuxPane; id: string }
+export type LeftSnapshotPane = { owner: TmuxPane; id: string; viewerWindow?: string }
 type LeftSnapshotResult =
   | { kind: "shown"; pane: LeftSnapshotPane }
-  | { kind: "too-narrow" | "zoomed" | "unavailable" | "cancelled" }
+  | { kind: "unavailable"; pane?: LeftSnapshotPane }
+  | { kind: "too-narrow" | "zoomed" | "cancelled" }
 type LeftSnapshotRequest = {
   cwd: string
   text: string
   previous: LeftSnapshotPane | null
+  interactive?: { program: readonly [string, string]; frame: ViewerFrame }
   isCurrent(): Promise<boolean>
 }
 
@@ -93,6 +96,28 @@ export function createTmuxTerminal($: Host) {
     return TmuxPane.geometry(pane, result.stdout)
   }
 
+  async function leftGeometry(owner: TmuxPane, geometry: PaneGeometry, pane: LeftSnapshotPane): Promise<boolean> {
+    if (!LeftSnapshotPane.belongsTo(pane, owner)) {
+      return false
+    }
+    const left = await readGeometry({ ...owner, id: pane.id })
+    return left !== null && isImmediatelyLeft(left, geometry)
+  }
+
+  async function writeFrame(pane: LeftSnapshotPane, frame: ViewerFrame): Promise<boolean> {
+    const result = await $.process.run([
+      "tmux", "-S", pane.owner.socket, "set-option", "-p", "-t", pane.id, VIEWER_FRAME, JSON.stringify(frame),
+      ";", "wait-for", "-S", viewerSignal(pane.id),
+    ], { timeoutMs: TIMEOUT_MS })
+    return result.exitCode === 0
+  }
+
+  async function showFrame(pane: LeftSnapshotPane, window: string, frame: ViewerFrame): Promise<LeftSnapshotResult> {
+    const viewer = { ...pane, viewerWindow: window }
+    const written = await writeFrame(viewer, frame).catch(() => false)
+    return written ? { kind: "shown", pane: viewer } : { kind: "unavailable", pane: viewer }
+  }
+
   return {
     async available(): Promise<boolean> {
       try {
@@ -128,7 +153,7 @@ export function createTmuxTerminal($: Host) {
         return false
       }
     },
-    async openLeftSnapshot({ cwd, text, previous, isCurrent }: LeftSnapshotRequest): Promise<LeftSnapshotResult> {
+    async openLeftSnapshot({ cwd, text, previous, interactive, isCurrent }: LeftSnapshotRequest): Promise<LeftSnapshotResult> {
       if (!cwd.startsWith("/") || cwd.includes("\0")) {
         return { kind: "unavailable" }
       }
@@ -144,19 +169,34 @@ export function createTmuxTerminal($: Host) {
         if (geometry.zoomed) {
           return { kind: "zoomed" }
         }
-        if (previous && LeftSnapshotPane.belongsTo(previous, pane)) {
-          const preview = await readGeometry({ ...pane, id: previous.id })
-          if (preview && isImmediatelyLeft(preview, geometry)) {
-            if (!(await isCurrent())) {
-              return { kind: "cancelled" }
-            }
-            // -I は空ペイン専用。シェルを開いたペインや会話の入力欄には送らない。
-            const result = await $.process.run(
-              ["tmux", "-S", pane.socket, "display-message", "-I", "-t", previous.id],
-              { cwd, stdin: CLEAR_PREVIEW + text, timeoutMs: TIMEOUT_MS },
-            )
-            return result.exitCode === 0 ? { kind: "shown", pane: previous } : { kind: "unavailable" }
+        if (previous && await leftGeometry(pane, geometry, previous)) {
+          if (!(await isCurrent())) {
+            return { kind: "cancelled" }
           }
+          if (previous.viewerWindow) {
+            const frame = interactive?.frame ?? { revision: 0, selectable: [], lines: text.split("\r\n") }
+            return await showFrame(previous, geometry.window, frame)
+          }
+          if (interactive) {
+            // -k を付けず、空ペインに利用者がシェルを起動していたら上書きしない。
+            const start = await $.process.run(
+              ["tmux", "-S", pane.socket, "respawn-pane", "-t", previous.id, "--", ...interactive.program],
+              { cwd, timeoutMs: TIMEOUT_MS },
+            )
+            if (start.exitCode !== 0) {
+              return { kind: "unavailable" }
+            }
+            if (!(await isCurrent())) {
+              return { kind: "shown", pane: { ...previous, viewerWindow: geometry.window } }
+            }
+            return await showFrame(previous, geometry.window, interactive.frame)
+          }
+          // -I は空ペイン専用。シェルを開いたペインや会話の入力欄には送らない。
+          const result = await $.process.run(
+            ["tmux", "-S", pane.socket, "display-message", "-I", "-t", previous.id],
+            { cwd, stdin: CLEAR_PREVIEW + text, timeoutMs: TIMEOUT_MS },
+          )
+          return result.exitCode === 0 ? { kind: "shown", pane: previous } : { kind: "unavailable" }
         }
         if (geometry.columns < LEFT_PANE_MIN_COLUMNS) {
           return { kind: "too-narrow" }
@@ -164,14 +204,58 @@ export function createTmuxTerminal($: Host) {
         if (!(await isCurrent())) {
           return { kind: "cancelled" }
         }
+        const format = ["-P", "-F", "#{pane_id}", "-l", String(LEFT_PANE_COLUMNS), "-t", pane.id]
+        const args = interactive ? [...format, "--", ...interactive.program] : ["-I", ...format]
         const result = await $.process.run(
-          ["tmux", "-S", pane.socket, "split-window", "-h", "-b", "-d", "-I", "-P", "-F", "#{pane_id}", "-l", String(LEFT_PANE_COLUMNS), "-t", pane.id],
-          { cwd, stdin: text, timeoutMs: TIMEOUT_MS },
+          ["tmux", "-S", pane.socket, "split-window", "-h", "-b", "-d", ...args],
+          { cwd, stdin: interactive ? undefined : text, timeoutMs: TIMEOUT_MS },
         )
         const created = result.exitCode === 0 && !result.isStdoutTruncated ? LeftSnapshotPane.fromSplit(pane, result.stdout) : null
-        return created ? { kind: "shown", pane: created } : { kind: "unavailable" }
+        if (!created) {
+          return { kind: "unavailable" }
+        }
+        if (!interactive) {
+          return { kind: "shown", pane: created }
+        }
+        if (!(await isCurrent())) {
+          return { kind: "shown", pane: { ...created, viewerWindow: geometry.window } }
+        }
+        return await showFrame(created, geometry.window, interactive.frame)
       } catch {
         return { kind: "unavailable" }
+      }
+    },
+    async readViewerChoice(pane: LeftSnapshotPane): Promise<{ choice: ViewerChoice | null } | null> {
+      try {
+        if (!pane.viewerWindow) {
+          return null
+        }
+        const result = await $.process.run(
+          ["tmux", "-S", pane.owner.socket, "display-message", "-p", "-t", pane.id, "#{pid} #{window_id} #{pane_id} #{pane_dead}|#{" + VIEWER_CHOICE + "}"],
+          { timeoutMs: TIMEOUT_MS },
+        )
+        const prefix = pane.owner.serverPid + " " + pane.viewerWindow + " " + pane.id + " 0|"
+        if (result.exitCode !== 0 || result.isStdoutTruncated || !result.stdout.startsWith(prefix)) {
+          return null
+        }
+        return { choice: ViewerChoice.fromOption(result.stdout.slice(prefix.length).trim()) }
+      } catch {
+        return null
+      }
+    },
+    async updateViewer(pane: LeftSnapshotPane, frame: ViewerFrame, isCurrent: () => Promise<boolean>): Promise<boolean> {
+      try {
+        const origin = await readPane()
+        if (!origin || !pane.viewerWindow) {
+          return false
+        }
+        const geometry = await readGeometry(origin)
+        if (!geometry || geometry.zoomed || geometry.window !== pane.viewerWindow || !(await leftGeometry(origin, geometry, pane))) {
+          return false
+        }
+        return await isCurrent() && await writeFrame(pane, frame)
+      } catch {
+        return false
       }
     },
   }

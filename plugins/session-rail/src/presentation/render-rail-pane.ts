@@ -7,6 +7,7 @@ import type { SideChatAction, SideChatSnapshot } from "../application/side-chat-
 import { renderBackgroundTaskTab } from "./background-task-tab/background-task-tab.ts"
 import { presentContextBreakdown } from "./context-breakdown-view/context-breakdown-view.ts"
 import { renderFileTab, type FileTabControls } from "./file-tab/file-tab.ts"
+import { renderExplorerDetail, type ExplorerDetailControls } from "./left-snapshot/explorer-detail.ts"
 import { presentPullRequest } from "./pull-request-view/pull-request-view.ts"
 import { RAIL_CARD_INSET, renderRailCard, renderRailRule, renderRailTabs, type PaneLayout, type TerminalElements, type TerminalNode } from "./rail-chrome.ts"
 import { presentRail, type ContextDetail, type EnvironmentDetail, type LineDiff } from "./rail-view/rail-view.ts"
@@ -25,6 +26,7 @@ type OverviewControls = {
   changes?: ChangesControls
   openTerminal?: () => Promise<void>
   openLeftExplorer?: () => Promise<void>
+  explorerDetail?: ExplorerDetailControls
   sideChat?: { snapshot: SideChatSnapshot; dispatch(action: SideChatAction): void }
 }
 type RailControls = OverviewControls & {
@@ -340,6 +342,9 @@ function renderOverview(
 }
 
 function renderTabBody(ui: TerminalElements, layout: PaneLayout, snapshot: RailSnapshot, controls?: RailControls) {
+  if (controls?.explorerDetail && (controls.sideChat?.snapshot.kind ?? "closed") === "closed") {
+    return renderExplorerDetail(ui, controls.explorerDetail, layout)
+  }
   const tabs = controls?.tabs
   switch (tabs?.active) {
     case "files":
@@ -358,7 +363,7 @@ export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapsho
   const paddingX = layout.columns >= 20 ? 1 : 0
   const content = { ...layout, columns: Math.max(0, layout.columns - paddingX * 2) }
   const dock = layout.placement === "dock"
-  const showingOverview = (controls?.tabs.active ?? "overview") === "overview" && (controls?.sideChat?.snapshot.kind ?? "closed") === "closed"
+  const showingOverview = !controls?.explorerDetail && (controls?.tabs.active ?? "overview") === "overview" && (controls?.sideChat?.snapshot.kind ?? "closed") === "closed"
   const rows: TerminalNode[] = []
   if (dock) {
     rows.push(Box({ paddingX, marginBottom: 1, children: [Text({ weight: "semibold", children: ["セッション"] })] }))
