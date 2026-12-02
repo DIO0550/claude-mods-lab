@@ -7,7 +7,12 @@ import { oneLine } from "../rail-view/rail-view.ts"
 type Terminal = Pick<Elements["terminal"], "Box" | "Text" | "Button">
 type Node = ReturnType<Terminal[keyof Terminal]>
 type Ready = Extract<FileTabSnapshot, { kind: "ready" }>
-export type FileTabControls = { snapshot: FileTabSnapshot; dispatch(action: FileTabAction): void }
+export type FileTabControls = {
+  snapshot: FileTabSnapshot
+  dispatch(action: FileTabAction): void
+  openLeftFolder?(tree: symbol, path: string): Promise<void>
+}
+type FileActions = Omit<FileTabControls, "snapshot">
 
 const MARK = {
   modified: { label: "M", color: "warning" },
@@ -61,7 +66,7 @@ function previewRows({ Text }: Terminal, preview: NonNullable<Ready["preview"]>,
   return rows
 }
 
-function directoryRows(ui: Terminal, state: Ready, dispatch: FileTabControls["dispatch"], path: string, depth: number, framed: boolean): Node[] {
+function directoryRows(ui: Terminal, state: Ready, actions: FileActions, path: string, depth: number, framed: boolean): Node[] {
   const directory = state.directories.get(path)
   if (!directory) {
     return []
@@ -74,15 +79,23 @@ function directoryRows(ui: Terminal, state: Ready, dispatch: FileTabControls["di
   if (directory.kind === "unavailable") {
     return [Text({ children: [`${indent}このフォルダを読み取れません`] })]
   }
+  const { dispatch, openLeftFolder } = actions
+  const rows: Node[] = []
+  if (openLeftFolder) {
+    const label = path ? "左に一覧 (tmux)" : "左にフォルダ一覧 (tmux)"
+    rows.push(Button({
+      key: `session-rail-left-folder-${encodeURIComponent(path)}`, label: `${indent}${label}`, plain: true, dimColor: true,
+      onPress: () => openLeftFolder(state.id, path),
+    }))
+  }
   if (directory.entries.length === 0) {
     if (state.filter === "changed" && state.changes?.paths.get(path) === "untracked") {
-      return [Text({ children: [`${indent}未追跡の内訳は「すべて表示」へ`] })]
+      return [...rows, Text({ children: [`${indent}未追跡の内訳は「すべて表示」へ`] })]
     }
     const message = state.filter === "changed" ? "表示できる変更項目はありません" : "空のフォルダ"
-    return [Text({ children: [`${indent}${message}`] })]
+    return [...rows, Text({ children: [`${indent}${message}`] })]
   }
 
-  const rows: Node[] = []
   const end = Math.min(directory.offset + DIRECTORY_PAGE_SIZE, directory.entries.length)
   if (directory.entries.length > DIRECTORY_PAGE_SIZE) {
     rows.push(Text({ dimColor: true, children: [`${indent}${directory.offset + 1}–${end} / ${directory.entries.length}件`] }))
@@ -111,7 +124,7 @@ function directoryRows(ui: Terminal, state: Ready, dispatch: FileTabControls["di
       rows.push(Text({ wrap: "truncate-middle", children }))
     }
     if (entry.kind === "dir") {
-      rows.push(...directoryRows(ui, state, dispatch, entry.path, depth + 1, framed))
+      rows.push(...directoryRows(ui, state, actions, entry.path, depth + 1, framed))
     }
     if (!preview) {
       continue
@@ -128,8 +141,9 @@ function directoryRows(ui: Terminal, state: Ready, dispatch: FileTabControls["di
   return rows
 }
 
-export function renderFileTab(ui: Terminal, { snapshot, dispatch }: FileTabControls, { placement, columns }: PaneLayout) {
+export function renderFileTab(ui: Terminal, controls: FileTabControls, { placement, columns }: PaneLayout) {
   const { Box, Button, Text } = ui
+  const { snapshot, dispatch } = controls
   const reload = Button({ key: "session-rail-files-reload", label: "一覧を更新", plain: true, dimColor: true, onPress: () => dispatch({ kind: "reload" }) })
   if (snapshot.kind !== "ready") {
     return Box({ flexDirection: "column", children: [Text({ dimColor: true, children: [EMPTY_MESSAGE[snapshot.kind]] }), reload] })
@@ -155,6 +169,6 @@ export function renderFileTab(ui: Terminal, { snapshot, dispatch }: FileTabContr
   if (snapshot.changes === null) {
     rows.push(Text({ dimColor: true, children: ["Git の変更印を取得できません"] }))
   }
-  rows.push(...directoryRows(ui, snapshot, dispatch, "", 0, placement === "dock"))
+  rows.push(...directoryRows(ui, snapshot, controls, "", 0, placement === "dock"))
   return Box({ flexDirection: "column", children: rows })
 }

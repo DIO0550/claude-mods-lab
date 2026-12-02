@@ -32,10 +32,10 @@ function fitLine(line: string, columns: number): string {
 }
 
 export function renderLeftSnapshot(
-  { title, empty, lines }: { title: string; empty: string; lines: readonly string[] },
+  { title, empty, lines, detail = [] }: { title: string; empty: string; lines: readonly string[]; detail?: readonly string[] },
   columns: number,
 ): string {
-  const heading = [title, "開いた時点 · 読み取り専用", ""]
+  const heading = [title, "開いた時点 · 読み取り専用", ...detail, ""]
   const rows = lines.slice(0, VISIBLE_LINE_LIMIT)
   if (rows.length === 0) {
     rows.push(empty)

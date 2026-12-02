@@ -1,5 +1,6 @@
 import type { EngineInterface, On } from "claude-code"
-import type { FileTabAction } from "../src/application/file-tab-state/file-tab-state.ts"
+import type { FileFolderSelection, FileTabAction } from "../src/application/file-tab-state/file-tab-state.ts"
+import { readFolderContents } from "../src/application/file-tab-state/folder-contents.ts"
 import { createRailSummaryState, type RailEvent, type RailTab } from "../src/application/rail-summary-state/rail-summary-state.ts"
 import { readScope, type SummarySources } from "../src/application/read-rail-summary/read-rail-summary.ts"
 import type { SideChatAction } from "../src/application/side-chat-state/side-chat-state.ts"
@@ -12,6 +13,7 @@ import { LEFT_PANE_COLUMNS, LEFT_PANE_MIN_COLUMNS, createTmuxTerminal } from "..
 import { createWorktreeFileSources } from "../src/infrastructure/claude-code/worktree-file-sources.ts"
 import { readChangedFileLines } from "../src/infrastructure/git/read-worktree.ts"
 import { renderChangeSnapshot } from "../src/presentation/change-snapshot/change-snapshot.ts"
+import { renderFolderSnapshot } from "../src/presentation/file-tab/folder-snapshot.ts"
 import { renderRailPane } from "../src/presentation/render-rail-pane.ts"
 import { SIDE_CHAT_INPUT_KEY } from "../src/presentation/side-chat/side-chat.ts"
 import { renderSubagentSnapshot } from "../src/presentation/subagent-tab/subagent-snapshot.ts"
@@ -22,7 +24,13 @@ const PANE_OPTIONS = { id: PANE_ID, title: "セッション", columns: 42, rows:
 const PANE_CLOSE_ON_ESCAPE = { ...PANE_OPTIONS, closeOnEscape: true } as const
 
 type RailState = ReturnType<typeof createRailSummaryState>
-type LeftSnapshotKind = "changes" | "subagents"
+type LeftSnapshotRequest = { kind: "changes" | "subagents" } | { kind: "folder"; folder: FileFolderSelection }
+
+const LEFT_SNAPSHOT_MESSAGES = {
+  changes: { readFailed: "変更ファイルを取得できません。", openFailed: "左に変更一覧を開けませんでした。" },
+  subagents: { readFailed: "サブエージェント一覧を取得できません。", openFailed: "左にサブエージェント一覧を開けませんでした。" },
+  folder: { readFailed: "フォルダの一覧を取得できません。", openFailed: "左にフォルダ一覧を開けませんでした。" },
+} as const
 
 async function isRailPlaced($: EngineInterface): Promise<boolean> {
   const panes = await $.ui.panes()
@@ -53,8 +61,12 @@ async function openWorkspaceTerminal($: EngineInterface, isCurrent: () => boolea
   }
 }
 
-async function readLeftSnapshot($: EngineInterface, sources: SummarySources, kind: LeftSnapshotKind, cwd: string): Promise<string | null> {
-  if (kind === "subagents") {
+async function readLeftSnapshot($: EngineInterface, sources: SummarySources, request: LeftSnapshotRequest, cwd: string): Promise<string | null> {
+  if (request.kind === "folder") {
+    const contents = await readFolderContents(request.folder, createWorktreeFileSources($)).catch(() => null)
+    return contents ? renderFolderSnapshot(contents, LEFT_PANE_COLUMNS) : null
+  }
+  if (request.kind === "subagents") {
     const agents = await sources.subagents().catch(() => null)
     return agents ? renderSubagentSnapshot(agents, LEFT_PANE_COLUMNS) : null
   }
@@ -65,7 +77,7 @@ async function readLeftSnapshot($: EngineInterface, sources: SummarySources, kin
   return files ? renderChangeSnapshot(files, LEFT_PANE_COLUMNS) : null
 }
 
-async function openLeftSnapshot($: EngineInterface, kind: LeftSnapshotKind, isCurrent: () => boolean): Promise<void> {
+async function openLeftSnapshot($: EngineInterface, request: LeftSnapshotRequest, isCurrent: () => boolean): Promise<void> {
   if (!isCurrent()) {
     return
   }
@@ -78,8 +90,11 @@ async function openLeftSnapshot($: EngineInterface, kind: LeftSnapshotKind, isCu
     $.ui.toast("作業フォルダを取得できません。")
     return
   }
-  if (kind === "subagents" && !scope.id) {
+  if (request.kind !== "changes" && !scope.id) {
     $.ui.toast("現在のセッションを確認できません。")
+    return
+  }
+  if (request.kind === "folder" && !SessionScope.equals(scope, request.folder.scope)) {
     return
   }
   // 同じ作業フォルダでも、別セッションに切り替わった一覧は渡さない。
@@ -90,12 +105,12 @@ async function openLeftSnapshot($: EngineInterface, kind: LeftSnapshotKind, isCu
     const current = await readScope(sources)
     return isCurrent() && SessionScope.equals(scope, current)
   }
-  const text = await readLeftSnapshot($, sources, kind, scope.cwd)
+  const text = await readLeftSnapshot($, sources, request, scope.cwd)
   if (!(await isCurrentScope())) {
     return
   }
   if (text === null) {
-    $.ui.toast(kind === "subagents" ? "サブエージェント一覧を取得できません。" : "変更ファイルを取得できません。")
+    $.ui.toast(LEFT_SNAPSHOT_MESSAGES[request.kind].readFailed)
     return
   }
   const result = await createTmuxTerminal($).openLeftSnapshot({
@@ -109,18 +124,18 @@ async function openLeftSnapshot($: EngineInterface, kind: LeftSnapshotKind, isCu
   const messages = {
     "too-narrow": `左に開くには、今の tmux ペインに ${LEFT_PANE_MIN_COLUMNS} 列以上必要です。`,
     zoomed: "tmux のズームを解除してから開いてください。",
-    unavailable: kind === "subagents" ? "左にサブエージェント一覧を開けませんでした。" : "左に変更一覧を開けませんでした。",
+    unavailable: LEFT_SNAPSHOT_MESSAGES[request.kind].openFailed,
   }
   $.ui.toast(messages[result])
 }
 
-async function showLeftSnapshot($: EngineInterface, preview: { opening: boolean }, kind: LeftSnapshotKind, isCurrent: () => boolean): Promise<void> {
+async function showLeftSnapshot($: EngineInterface, preview: { opening: boolean }, request: LeftSnapshotRequest, isCurrent: () => boolean): Promise<void> {
   if (preview.opening || !isCurrent()) {
     return
   }
   preview.opening = true
   try {
-    await openLeftSnapshot($, kind, isCurrent)
+    await openLeftSnapshot($, request, isCurrent)
   } finally {
     preview.opening = false
   }
@@ -246,17 +261,26 @@ export function register(on: On): void {
     const terminalAvailable = state.canOpenTerminal()
     const canOpenLeft = placement === "dock" && terminalAvailable
     const isCurrentTab = (tab: RailTab) => state.pane() === pane && state.tab() === tab
+    const openLeftFolder = async (tree: symbol, path: string) => {
+      const folder = state.fileFolder(tree, path)
+      if (!folder) {
+        return
+      }
+      const isCurrentFolder = () => isCurrentTab("files") && state.fileFolder(tree, path)?.filter === folder.filter
+      await showLeftSnapshot($, leftPreview, { kind: "folder", folder }, isCurrentFolder)
+    }
     const tabs = {
       active: state.tab(),
       select: (tab: RailTab) => dispatch($, state, { kind: "tab-selected", pane, tab }),
       subagents: {
         snapshot: state.subagents(),
         dispatch: (action: SubagentAction) => dispatch($, state, { kind: "subagent-control", pane, action }),
-        openLeftSnapshot: canOpenLeft ? () => showLeftSnapshot($, leftPreview, "subagents", () => isCurrentTab("subagents")) : undefined,
+        openLeftSnapshot: canOpenLeft ? () => showLeftSnapshot($, leftPreview, { kind: "subagents" }, () => isCurrentTab("subagents")) : undefined,
       },
       files: {
         snapshot: state.files(),
         dispatch: (action: FileTabAction) => dispatch($, state, { kind: "file-control", pane, action }),
+        openLeftFolder: canOpenLeft ? openLeftFolder : undefined,
       },
       backgroundTasks: state.backgroundTasks(),
     }
@@ -289,7 +313,7 @@ export function register(on: On): void {
       changes: {
         pullRequest: state.pullRequest(),
         openLocalDiff: worktree.kind === "ready" ? () => openLocalDiff($) : undefined,
-        openChangedFiles: canOpenChangedFiles ? () => showLeftSnapshot($, leftPreview, "changes", isCurrentOverview) : undefined,
+        openChangedFiles: canOpenChangedFiles ? () => showLeftSnapshot($, leftPreview, { kind: "changes" }, isCurrentOverview) : undefined,
       },
     })
   })

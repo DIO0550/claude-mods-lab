@@ -229,7 +229,8 @@ export function createRailSummaryState() {
 
   return {
     beginOpening, dispatch, snapshot: () => snapshot, pane: () => pane, tab: () => tab,
-    context: context.snapshot, pullRequest: pullRequest.snapshot, subagents: subagents.snapshot, files: files.snapshot,
+    context: context.snapshot, pullRequest: pullRequest.snapshot, subagents: subagents.snapshot,
+    files: files.snapshot, fileFolder: files.openedFolder,
     sideChat: sideChat.snapshot, backgroundTasks: backgroundTasks.snapshot,
     canOpenTerminal: () => canOpenTerminal,
   }

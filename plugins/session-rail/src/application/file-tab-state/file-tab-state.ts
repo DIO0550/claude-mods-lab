@@ -21,6 +21,7 @@ type ReadyDirectory = { kind: "ready"; entries: readonly WorktreeEntry[]; offset
 type PendingDirectory = { kind: "loading"; offset: number } | { kind: "unavailable" }
 type Directory = PendingDirectory | (ReadyDirectory & { allEntries: readonly WorktreeEntry[] })
 type FileFilter = "all" | "changed"
+export type FileFolderSelection = { scope: SessionScope; root: string; path: string; filter: FileFilter }
 type LoadingPreview = { kind: "loading"; path: string }
 type Preview = LoadingPreview | ({ path: string } & ({ kind: "unavailable" } | { kind: "ready"; value: FilePreview }))
 type PagePosition = { offset: number; firstPath?: string }
@@ -418,5 +419,12 @@ export function createFileTabState() {
     return { kind: "ready", id, root, filter, directories, preview, changes }
   }
 
-  return { clear, suspend, snapshot, dispatch, refresh: (ports: FilePorts) => discover(ports, false) }
+  function openedFolder(id: symbol, path: string): FileFolderSelection | null {
+    if (!tree || tree.id !== id || tree.directories.get(path)?.kind !== "ready") {
+      return null
+    }
+    return { scope: tree.scope, root: tree.root, path, filter: tree.filter }
+  }
+
+  return { clear, suspend, snapshot, openedFolder, dispatch, refresh: (ports: FilePorts) => discover(ports, false) }
 }
