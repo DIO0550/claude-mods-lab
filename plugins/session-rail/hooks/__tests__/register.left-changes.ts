@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
 import { harness, nodes, textNodes } from "./support/rail-harness.ts"
-import { response, withTmux } from "./support/tmux.ts"
+import { originalGeometry, response, withTmux } from "./support/tmux.ts"
 
 const BUTTON = "session-rail-left-changes"
 const LABEL = "左に変更一覧 (tmux)"
@@ -41,8 +41,8 @@ test("右の概要にだけ表示し、押した時点の worktree の一覧を�
 
   assert.deepEqual(rail.changes, [CURRENT_CWD])
   assert.deepEqual(rail.tmux.at(-1), {
-    args: ["tmux", "-S", "/tmp/rail/session", "split-window", "-h", "-b", "-d", "-I", "-l", "30", "-t", "%42"],
-    stdin: "変更ファイル\r\n開いた時点 · 読み取り専用\r\n\r\n M src/latest.ts\r\n?? draft.txt",
+    args: ["tmux", "-S", "/tmp/rail/session", "split-window", "-h", "-b", "-d", "-I", "-P", "-F", "#{pane_id}", "-l", "30", "-t", "%42"],
+    stdin: "変更ファイル\r\n取得時点 · 読み取り専用\r\n\r\n M src/latest.ts\r\n?? draft.txt",
   })
   assert.deepEqual(rail.api.commandRuns, [])
   assert.deepEqual(rail.api.toasts, [])
@@ -53,7 +53,7 @@ test("幅が足りない場合や Git が失敗した場合は分割せずに理
   await rail.fire("command.run", {})
   await setImmediate()
   const press = await rail.buttonPress(BUTTON)
-  rail.geometry.read = async () => response("%42 140 0\n")
+  rail.geometry.read = async () => originalGeometry(140)
   await press()
   rail.status.read = async () => response("", 1)
   await press()
@@ -99,7 +99,7 @@ test("取得中の連打や作業先の切り替えで新しい左ペインを�
   await press()
   assert.equal(rail.changes.length, 1)
   rail.api.sessionState.cwd = CURRENT_CWD
-  pending.resolve(response("%42 158 0\n"))
+  pending.resolve(originalGeometry())
   await open
   assert.ok(rail.tmux.every(({ args }) => !args.includes("split-window")))
 })

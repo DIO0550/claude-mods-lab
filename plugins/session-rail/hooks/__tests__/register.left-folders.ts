@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { entry, withFiles } from "./support/file-harness.ts"
 import { CWD, ROOT, harness, nodes } from "./support/rail-harness.ts"
-import { response, withTmux } from "./support/tmux.ts"
+import { originalGeometry, response, withTmux } from "./support/tmux.ts"
 
 const TAB = "session-rail-tab-files"
 const FILTER = "session-rail-files-filter"
@@ -36,9 +36,9 @@ test("worktree 直下を読み直し、名前だけを左の標準入力へ送�
   await rail.press(left())
 
   const [split] = splits(rail)
-  assert.deepEqual(split?.args, ["tmux", "-S", "/tmp/rail/session", "split-window", "-h", "-b", "-d", "-I", "-l", "30", "-t", "%42"])
+  assert.deepEqual(split?.args, ["tmux", "-S", "/tmp/rail/session", "split-window", "-h", "-b", "-d", "-I", "-P", "-F", "#{pane_id}", "-l", "30", "-t", "%42"])
   const rows = split?.stdin?.split("\r\n") ?? []
-  assert.deepEqual(rows.slice(0, 5), ["フォルダ一覧", "開いた時点 · 読み取り専用", "./", "", "src/"])
+  assert.deepEqual(rows.slice(0, 5), ["フォルダ一覧", "取得時点 · 読み取り専用", "./", "", "src/"])
   assert.deepEqual(new Set(rows.slice(5)), new Set(["README.md", "latest.ts", "linked-dir (リンク)"]))
   assert.deepEqual(rail.detects, [CWD, CWD])
   assert.deepEqual(rail.listed, [ROOT, ROOT])
@@ -66,7 +66,7 @@ test("開いたフォルダを今の Git 変更で絞り込み、右の本文や
   await rail.press(left("src"))
 
   assert.deepEqual(splits(rail)[0]?.stdin?.split("\r\n"), [
-    "フォルダ一覧", "開いた時点 · 読み取り専用", "./src/", "変更ありのみ", "", "nested/", "latest.ts",
+    "フォルダ一覧", "取得時点 · 読み取り専用", "./src/", "変更ありのみ", "", "nested/", "latest.ts",
   ])
   assert.deepEqual(rail.listed, [ROOT, CWD, CWD])
   assert.deepEqual(rail.reads, [{ path: `${CWD}/index.ts`, length: 4097 }])
@@ -110,7 +110,7 @@ test("分割を待つ間に右でフォルダを閉じたら、左には開か�
   const opening = press()
   await started.promise
   await rail.press(entryKey("src"))
-  geometry.resolve(response("%42 158 0\n"))
+  geometry.resolve(originalGeometry())
   await opening
   await press()
   assert.deepEqual(splits(rail), [])

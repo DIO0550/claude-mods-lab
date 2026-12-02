@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises"
 import type { AgentInfo } from "claude-code"
 import { harness, nodes } from "./support/rail-harness.ts"
 import { agent } from "./support/subagent.ts"
-import { response, withTmux } from "./support/tmux.ts"
+import { originalGeometry, response, withTmux } from "./support/tmux.ts"
 
 const TAB = "session-rail-tab-subagents"
 const BUTTON = "session-rail-left-subagents"
@@ -49,8 +49,8 @@ test("同じ作業フォルダでも押した時点のセッションから取�
 
   assert.deepEqual(rail.api.agentListCalls, ["session-a", "session-b"])
   assert.deepEqual(rail.tmux.at(-1), {
-    args: ["tmux", "-S", "/tmp/rail/session", "split-window", "-h", "-b", "-d", "-I", "-l", "30", "-t", "%42"],
-    stdin: "サブエージェント\r\n開いた時点 · 読み取り専用\r\n\r\n実行中 レビュー係\r\n完了 調査係",
+    args: ["tmux", "-S", "/tmp/rail/session", "split-window", "-h", "-b", "-d", "-I", "-P", "-F", "#{pane_id}", "-l", "30", "-t", "%42"],
+    stdin: "サブエージェント\r\n取得時点 · 読み取り専用\r\n\r\n実行中 レビュー係\r\n完了 調査係",
   })
   assert.deepEqual(rail.api.commandRuns, [])
   assert.deepEqual(rail.api.viewChanges, [])
@@ -93,7 +93,7 @@ test("分割直前にもセッションを確かめ、連打でも 1 回しか�
   await press()
   assert.deepEqual(rail.api.agentListCalls, ["session-a", "session-a"])
   rail.api.sessionState.id = "session-b"
-  pending.resolve(response("%42 158 0\n"))
+  pending.resolve(originalGeometry())
   await open
   assert.ok(rail.tmux.every(({ args }) => !args.includes("split-window")))
   assert.deepEqual(rail.api.toasts, [])

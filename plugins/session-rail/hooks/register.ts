@@ -2,6 +2,7 @@ import type { EngineInterface, On } from "claude-code"
 import type { FileFolderSelection, FileTabAction } from "../src/application/file-tab-state/file-tab-state.ts"
 import { readFolderContents } from "../src/application/file-tab-state/folder-contents.ts"
 import { createRailSummaryState, type RailEvent, type RailTab } from "../src/application/rail-summary-state/rail-summary-state.ts"
+import { readLeftExplorer } from "../src/application/read-left-explorer/read-left-explorer.ts"
 import { readScope, type SummarySources } from "../src/application/read-rail-summary/read-rail-summary.ts"
 import type { SideChatAction } from "../src/application/side-chat-state/side-chat-state.ts"
 import type { SubagentAction } from "../src/application/subagent-list-state/subagent-list-state.ts"
@@ -9,11 +10,12 @@ import { SessionEvent, TurnOrigin } from "../src/domain/session-event.ts"
 import { SessionScope } from "../src/domain/session-summary.ts"
 import type { SideQuestion } from "../src/domain/side-question.ts"
 import { createSummarySources } from "../src/infrastructure/claude-code/summary-sources.ts"
-import { LEFT_PANE_COLUMNS, LEFT_PANE_MIN_COLUMNS, createTmuxTerminal } from "../src/infrastructure/claude-code/tmux-terminal.ts"
+import { LEFT_PANE_COLUMNS, LEFT_PANE_MIN_COLUMNS, createTmuxTerminal, type LeftSnapshotPane } from "../src/infrastructure/claude-code/tmux-terminal.ts"
 import { createWorktreeFileSources } from "../src/infrastructure/claude-code/worktree-file-sources.ts"
 import { readChangedFileLines } from "../src/infrastructure/git/read-worktree.ts"
 import { renderChangeSnapshot } from "../src/presentation/change-snapshot/change-snapshot.ts"
 import { renderFolderSnapshot } from "../src/presentation/file-tab/folder-snapshot.ts"
+import { renderExplorerSnapshot } from "../src/presentation/left-snapshot/explorer-snapshot.ts"
 import { renderRailPane } from "../src/presentation/render-rail-pane.ts"
 import { SIDE_CHAT_INPUT_KEY } from "../src/presentation/side-chat/side-chat.ts"
 import { renderSubagentSnapshot } from "../src/presentation/subagent-tab/subagent-snapshot.ts"
@@ -24,12 +26,14 @@ const PANE_OPTIONS = { id: PANE_ID, title: "セッション", columns: 42, rows:
 const PANE_CLOSE_ON_ESCAPE = { ...PANE_OPTIONS, closeOnEscape: true } as const
 
 type RailState = ReturnType<typeof createRailSummaryState>
-type LeftSnapshotRequest = { kind: "changes" | "subagents" } | { kind: "folder"; folder: FileFolderSelection }
+type LeftSnapshotRequest = { kind: "changes" | "subagents" | "explorer" } | { kind: "folder"; folder: FileFolderSelection }
+type LeftPreview = { opening: boolean; pane: LeftSnapshotPane | null }
 
 const LEFT_SNAPSHOT_MESSAGES = {
   changes: { readFailed: "変更ファイルを取得できません。", openFailed: "左に変更一覧を開けませんでした。" },
   subagents: { readFailed: "サブエージェント一覧を取得できません。", openFailed: "左にサブエージェント一覧を開けませんでした。" },
   folder: { readFailed: "フォルダの一覧を取得できません。", openFailed: "左にフォルダ一覧を開けませんでした。" },
+  explorer: { readFailed: "探索一覧を取得できません。", openFailed: "左に探索一覧を開けませんでした。" },
 } as const
 
 async function isRailPlaced($: EngineInterface): Promise<boolean> {
@@ -62,6 +66,10 @@ async function openWorkspaceTerminal($: EngineInterface, isCurrent: () => boolea
 }
 
 async function readLeftSnapshot($: EngineInterface, sources: SummarySources, request: LeftSnapshotRequest, cwd: string): Promise<string | null> {
+  if (request.kind === "explorer") {
+    const explorer = await readLeftExplorer(cwd, sources, createWorktreeFileSources($))
+    return explorer ? renderExplorerSnapshot(explorer, LEFT_PANE_COLUMNS) : null
+  }
   if (request.kind === "folder") {
     const contents = await readFolderContents(request.folder, createWorktreeFileSources($)).catch(() => null)
     return contents ? renderFolderSnapshot(contents, LEFT_PANE_COLUMNS) : null
@@ -77,7 +85,7 @@ async function readLeftSnapshot($: EngineInterface, sources: SummarySources, req
   return files ? renderChangeSnapshot(files, LEFT_PANE_COLUMNS) : null
 }
 
-async function openLeftSnapshot($: EngineInterface, request: LeftSnapshotRequest, isCurrent: () => boolean): Promise<void> {
+async function openLeftSnapshot($: EngineInterface, preview: LeftPreview, request: LeftSnapshotRequest, isCurrent: () => boolean): Promise<void> {
   if (!isCurrent()) {
     return
   }
@@ -116,9 +124,14 @@ async function openLeftSnapshot($: EngineInterface, request: LeftSnapshotRequest
   const result = await createTmuxTerminal($).openLeftSnapshot({
     cwd: scope.cwd,
     text,
+    previous: preview.pane,
     isCurrent: isCurrentScope,
   })
-  if (!isCurrent() || result === "opened" || result === "cancelled") {
+  if (result.kind === "shown") {
+    preview.pane = result.pane
+    return
+  }
+  if (!isCurrent() || result.kind === "cancelled") {
     return
   }
   const messages = {
@@ -126,16 +139,16 @@ async function openLeftSnapshot($: EngineInterface, request: LeftSnapshotRequest
     zoomed: "tmux のズームを解除してから開いてください。",
     unavailable: LEFT_SNAPSHOT_MESSAGES[request.kind].openFailed,
   }
-  $.ui.toast(messages[result])
+  $.ui.toast(messages[result.kind])
 }
 
-async function showLeftSnapshot($: EngineInterface, preview: { opening: boolean }, request: LeftSnapshotRequest, isCurrent: () => boolean): Promise<void> {
+async function showLeftSnapshot($: EngineInterface, preview: LeftPreview, request: LeftSnapshotRequest, isCurrent: () => boolean): Promise<void> {
   if (preview.opening || !isCurrent()) {
     return
   }
   preview.opening = true
   try {
-    await openLeftSnapshot($, request, isCurrent)
+    await openLeftSnapshot($, preview, request, isCurrent)
   } finally {
     preview.opening = false
   }
@@ -170,7 +183,7 @@ function dispatch($: EngineInterface, state: RailState, event: RailEvent): void 
 
 export function register(on: On): void {
   const state = createRailSummaryState()
-  const leftPreview = { opening: false }
+  const leftPreview: LeftPreview = { opening: false, pane: null }
   let interactiveTerminal = false
 
   on("session.start", async ($, event, next) => {
@@ -286,6 +299,7 @@ export function register(on: On): void {
     }
     const isCurrentOverview = () => isCurrentTab("overview")
     const openTerminal = terminalAvailable ? () => openWorkspaceTerminal($, isCurrentOverview) : undefined
+    const openLeftExplorer = canOpenLeft ? () => showLeftSnapshot($, leftPreview, { kind: "explorer" }, isCurrentOverview) : undefined
     const sideChat = {
       snapshot: state.sideChat(),
       dispatch: (action: SideChatAction) => {
@@ -298,7 +312,7 @@ export function register(on: On): void {
         }
       },
     }
-    const overview = { tabs, openTerminal, sideChat }
+    const overview = { tabs, openTerminal, openLeftExplorer, sideChat }
     if (snapshot.kind !== "ready") {
       return renderRailPane(ui, layout, snapshot, overview)
     }

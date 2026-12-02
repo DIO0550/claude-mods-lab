@@ -24,6 +24,7 @@ type OverviewControls = {
   context?: ContextControls
   changes?: ChangesControls
   openTerminal?: () => Promise<void>
+  openLeftExplorer?: () => Promise<void>
   sideChat?: { snapshot: SideChatSnapshot; dispatch(action: SideChatAction): void }
 }
 type RailControls = OverviewControls & {
@@ -276,6 +277,14 @@ function renderOverview(
   const { lineDiff } = changes.detail
   const diffRows = renderLocalDiff(ui, bodyLayout, controls?.changes?.openLocalDiff, lineDiff)
   const actions: TerminalNode[] = []
+  if (dock && controls?.openLeftExplorer) {
+    actions.push(Button({
+      key: "session-rail-left-explorer",
+      label: "左に探索一覧 (tmux)",
+      plain: true,
+      onPress: controls.openLeftExplorer,
+    }))
+  }
   if (controls?.openTerminal) {
     actions.push(Button({
       key: "session-rail-open-terminal",
