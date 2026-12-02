@@ -7,7 +7,7 @@ import test from "node:test"
 import type { ProcessRunInit } from "claude-code"
 import { createTmuxTerminal } from "../tmux-terminal.ts"
 
-test("実 tmux で左の表示・幅・フォーカス維持を確認する", {
+test("実 tmux で左の表示・更新・幅・フォーカス維持を確認する", {
   skip: process.env.SESSION_RAIL_TMUX_SMOKE !== "1",
 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "rail-tmux-"))
@@ -52,8 +52,9 @@ test("実 tmux で左の表示・幅・フォーカス維持を確認する", {
     process: { run: async (argv, options) => run(argv, options) },
   })
   assert.equal(await terminal.available(), true)
-  const result = await terminal.openLeftSnapshot({ cwd: directory, text: "Session Rail\r\n M src/main.ts", isCurrent: async () => true })
-  assert.equal(result, "opened")
+  const request = { cwd: directory, text: "Session Rail\r\n M src/main.ts", previous: null, isCurrent: async () => true }
+  const result = await terminal.openLeftSnapshot(request)
+  assert.ok(result.kind === "shown")
 
   const panes = tmux("list-panes", "-t", "rail", "-F", "#{pane_id} #{pane_left} #{pane_width} #{pane_active}").split("\n")
   assert.equal(panes.length, 2)
@@ -62,5 +63,16 @@ test("実 tmux で左の表示・幅・フォーカス維持を確認する", {
   assert.ok(left)
   const leftId = left.split(" ")[0]
   assert.ok(leftId)
+  assert.equal(result.pane.id, leftId)
   assert.match(tmux("capture-pane", "-p", "-t", leftId), /^Session Rail\n M src\/main\.ts$/)
+
+  const refreshed = await terminal.openLeftSnapshot({ ...request, text: "Explorer", previous: result.pane })
+  assert.deepEqual(refreshed, result)
+  assert.equal(tmux("capture-pane", "-p", "-t", leftId), "Explorer")
+  assert.deepEqual(tmux("list-panes", "-t", "rail", "-F", "#{pane_id} #{pane_left} #{pane_width} #{pane_active}").split("\n"), panes)
+
+  tmux("kill-pane", "-t", leftId)
+  const reopened = await terminal.openLeftSnapshot({ ...request, previous: result.pane })
+  assert.ok(reopened.kind === "shown")
+  assert.notEqual(reopened.pane.id, leftId)
 })

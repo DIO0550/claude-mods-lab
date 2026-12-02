@@ -1,6 +1,7 @@
 import type { EngineInterface } from "claude-code"
 
-type TmuxPane = { socket: string; id: string }
+type TmuxPane = { socket: string; serverPid: string; id: string }
+type PaneGeometry = { window: string; columns: number; zoomed: boolean; left: number; top: number }
 type Host = {
   env: Pick<EngineInterface["env"], "get">
   process: Pick<EngineInterface["process"], "run">
@@ -9,32 +10,60 @@ type Host = {
 const TIMEOUT_MS = 2500
 const MIN_CLAUDE_DOCK_COLUMNS = 110
 const TMUX_DIVIDER_COLUMNS = 1
+const GEOMETRY_FORMAT = "#{pid} #{window_id} #{pane_id} #{pane_width} #{window_zoomed_flag} #{pane_left} #{pane_top}"
+const CLEAR_PREVIEW = "\x1b[2J\x1b[H"
 export const LEFT_PANE_COLUMNS = 30
 export const LEFT_PANE_MIN_COLUMNS = MIN_CLAUDE_DOCK_COLUMNS + TMUX_DIVIDER_COLUMNS + LEFT_PANE_COLUMNS
 
-type LeftSnapshotResult = "opened" | "too-narrow" | "zoomed" | "unavailable" | "cancelled"
+export type LeftSnapshotPane = { owner: TmuxPane; id: string }
+type LeftSnapshotResult =
+  | { kind: "shown"; pane: LeftSnapshotPane }
+  | { kind: "too-narrow" | "zoomed" | "unavailable" | "cancelled" }
 type LeftSnapshotRequest = {
   cwd: string
   text: string
+  previous: LeftSnapshotPane | null
   isCurrent(): Promise<boolean>
 }
 
 const TmuxPane = {
   fromEnvironment(tmux: string | undefined, pane: string | undefined): TmuxPane | null {
-    const socket = /^(\/[^\0]*),[1-9]\d*,\d+$/.exec(tmux ?? "")?.[1]
-    if (!socket || !pane || !/^%\d+$/.test(pane)) {
+    const match = /^(\/[^\0]*),([1-9]\d*),\d+$/.exec(tmux ?? "")
+    if (!match || !pane || !/^%\d+$/.test(pane)) {
       return null
     }
-    return { socket, id: pane }
+    return { socket: match[1], serverPid: match[2], id: pane }
   },
-  geometry(pane: TmuxPane, output: string): { columns: number; zoomed: boolean } | null {
-    const match = /^(%\d+) (\d+) ([01])$/.exec(output.trim())
-    const columns = Number(match?.[2])
-    if (match?.[1] !== pane.id || !Number.isSafeInteger(columns) || columns < 1) {
+  equals(left: TmuxPane, right: TmuxPane): boolean {
+    return left.socket === right.socket && left.serverPid === right.serverPid && left.id === right.id
+  },
+  geometry(pane: TmuxPane, output: string): PaneGeometry | null {
+    const match = /^(\d+) (@\d+) (%\d+) (\d+) ([01]) (\d+) (\d+)$/.exec(output.trim())
+    if (!match || match[1] !== pane.serverPid || match[3] !== pane.id) {
       return null
     }
-    return { columns, zoomed: match[3] === "1" }
+    const columns = Number(match[4])
+    const left = Number(match[6])
+    const top = Number(match[7])
+    if (![columns, left, top].every(Number.isSafeInteger) || columns < 1) {
+      return null
+    }
+    return { window: match[2], columns, zoomed: match[5] === "1", left, top }
   },
+}
+
+const LeftSnapshotPane = {
+  fromSplit(owner: TmuxPane, output: string): LeftSnapshotPane | null {
+    const id = output.trim()
+    return /^%\d+$/.test(id) && id !== owner.id ? { owner, id } : null
+  },
+  belongsTo(previous: LeftSnapshotPane, pane: TmuxPane): boolean {
+    return TmuxPane.equals(previous.owner, pane) && /^%\d+$/.test(previous.id) && previous.id !== pane.id
+  },
+}
+
+function isImmediatelyLeft(preview: PaneGeometry, origin: PaneGeometry): boolean {
+  return preview.window === origin.window && preview.top === origin.top && preview.left + preview.columns + TMUX_DIVIDER_COLUMNS === origin.left
 }
 
 function startDirectory(cwd: string): string | null {
@@ -51,6 +80,17 @@ export function createTmuxTerminal($: Host) {
   async function readPane(): Promise<TmuxPane | null> {
     const [tmux, pane] = await Promise.all([$.env.get("TMUX"), $.env.get("TMUX_PANE")])
     return TmuxPane.fromEnvironment(tmux, pane)
+  }
+
+  async function readGeometry(pane: TmuxPane): Promise<PaneGeometry | null> {
+    const result = await $.process.run(
+      ["tmux", "-S", pane.socket, "display-message", "-p", "-t", pane.id, GEOMETRY_FORMAT],
+      { timeoutMs: TIMEOUT_MS },
+    )
+    if (result.exitCode !== 0 || result.isStdoutTruncated) {
+      return null
+    }
+    return TmuxPane.geometry(pane, result.stdout)
   }
 
   return {
@@ -88,42 +128,50 @@ export function createTmuxTerminal($: Host) {
         return false
       }
     },
-    async openLeftSnapshot({ cwd, text, isCurrent }: LeftSnapshotRequest): Promise<LeftSnapshotResult> {
+    async openLeftSnapshot({ cwd, text, previous, isCurrent }: LeftSnapshotRequest): Promise<LeftSnapshotResult> {
       if (!cwd.startsWith("/") || cwd.includes("\0")) {
-        return "unavailable"
+        return { kind: "unavailable" }
       }
       try {
         const pane = await readPane()
         if (!pane) {
-          return "unavailable"
+          return { kind: "unavailable" }
         }
-        const geometryResult = await $.process.run(
-          ["tmux", "-S", pane.socket, "display-message", "-p", "-t", pane.id, "#{pane_id} #{pane_width} #{window_zoomed_flag}"],
-          { timeoutMs: TIMEOUT_MS },
-        )
-        if (geometryResult.exitCode !== 0 || geometryResult.isStdoutTruncated) {
-          return "unavailable"
-        }
-        const geometry = TmuxPane.geometry(pane, geometryResult.stdout)
+        const geometry = await readGeometry(pane)
         if (!geometry) {
-          return "unavailable"
+          return { kind: "unavailable" }
         }
         if (geometry.zoomed) {
-          return "zoomed"
+          return { kind: "zoomed" }
+        }
+        if (previous && LeftSnapshotPane.belongsTo(previous, pane)) {
+          const preview = await readGeometry({ ...pane, id: previous.id })
+          if (preview && isImmediatelyLeft(preview, geometry)) {
+            if (!(await isCurrent())) {
+              return { kind: "cancelled" }
+            }
+            // -I は空ペイン専用。シェルを開いたペインや会話の入力欄には送らない。
+            const result = await $.process.run(
+              ["tmux", "-S", pane.socket, "display-message", "-I", "-t", previous.id],
+              { cwd, stdin: CLEAR_PREVIEW + text, timeoutMs: TIMEOUT_MS },
+            )
+            return result.exitCode === 0 ? { kind: "shown", pane: previous } : { kind: "unavailable" }
+          }
         }
         if (geometry.columns < LEFT_PANE_MIN_COLUMNS) {
-          return "too-narrow"
+          return { kind: "too-narrow" }
         }
         if (!(await isCurrent())) {
-          return "cancelled"
+          return { kind: "cancelled" }
         }
         const result = await $.process.run(
-          ["tmux", "-S", pane.socket, "split-window", "-h", "-b", "-d", "-I", "-l", String(LEFT_PANE_COLUMNS), "-t", pane.id],
+          ["tmux", "-S", pane.socket, "split-window", "-h", "-b", "-d", "-I", "-P", "-F", "#{pane_id}", "-l", String(LEFT_PANE_COLUMNS), "-t", pane.id],
           { cwd, stdin: text, timeoutMs: TIMEOUT_MS },
         )
-        return result.exitCode === 0 ? "opened" : "unavailable"
+        const created = result.exitCode === 0 && !result.isStdoutTruncated ? LeftSnapshotPane.fromSplit(pane, result.stdout) : null
+        return created ? { kind: "shown", pane: created } : { kind: "unavailable" }
       } catch {
-        return "unavailable"
+        return { kind: "unavailable" }
       }
     },
   }

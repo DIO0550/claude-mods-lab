@@ -3,7 +3,7 @@ import test from "node:test"
 import { renderChangeSnapshot } from "../change-snapshot.ts"
 
 test("変更のない worktree でも取得時点と読み取り専用を示す", () => {
-  assert.equal(renderChangeSnapshot([], 30), "変更ファイル\r\n開いた時点 · 読み取り専用\r\n\r\n変更なし")
+  assert.equal(renderChangeSnapshot([], 30), "変更ファイル\r\n取得時点 · 読み取り専用\r\n\r\n変更なし")
 })
 
 test("30 列に収まるようにパスを省略し、変更記号と末尾を残す", () => {

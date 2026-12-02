@@ -8,7 +8,7 @@ function named(name: string, status: Subagent["status"] = "running"): Subagent {
 }
 
 test("空の一覧も右とは別に表示できる", () => {
-  assert.equal(renderSubagentSnapshot([], 30), "サブエージェント\r\n開いた時点 · 読み取り専用\r\n\r\nサブエージェントはいません")
+  assert.equal(renderSubagentSnapshot([], 30), "サブエージェント\r\n取得時点 · 読み取り専用\r\n\r\nサブエージェントはいません")
 })
 
 test("状態を残して名前を省略し、安全に表示できる 10 件に絞る", () => {

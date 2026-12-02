@@ -10,7 +10,7 @@ function item(name: string, kind: WorktreeEntry["kind"] = "file"): WorktreeEntry
 test("空のフォルダと絞り込みの結果が空である場合を区別する", () => {
   assert.equal(renderFolderSnapshot({ path: "", filter: "all", entries: [] }, 30).split("\r\n").at(-1), "空のフォルダ")
   assert.deepEqual(renderFolderSnapshot({ path: "src/feature", filter: "changed", entries: [] }, 30).split("\r\n"), [
-    "フォルダ一覧", "開いた時点 · 読み取り専用", "./src/feature/", "変更ありのみ", "", "変更項目なし",
+    "フォルダ一覧", "取得時点 · 読み取り専用", "./src/feature/", "変更ありのみ", "", "変更項目なし",
   ])
 })
 

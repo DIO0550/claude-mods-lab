@@ -1,5 +1,6 @@
 const VISIBLE_LINE_LIMIT = 10
 const OMIT = "..."
+type SnapshotSection = { label?: string; empty: string; lines: readonly string[]; limit?: number }
 
 function cells(character: string): number {
   // 端末ごとの幅の扱いが異なるため、ASCII 以外は最大幅で見積もる。
@@ -31,17 +32,22 @@ function fitLine(line: string, columns: number): string {
   return `${head}${OMIT}${tail}`
 }
 
-export function renderLeftSnapshot(
-  { title, empty, lines, detail = [] }: { title: string; empty: string; lines: readonly string[]; detail?: readonly string[] },
-  columns: number,
-): string {
-  const heading = [title, "開いた時点 · 読み取り専用", ...detail, ""]
-  const rows = lines.slice(0, VISIBLE_LINE_LIMIT)
+function sectionRows({ label, empty, lines, limit = VISIBLE_LINE_LIMIT }: SnapshotSection): string[] {
+  const rows = lines.slice(0, limit)
   if (rows.length === 0) {
     rows.push(empty)
   }
-  if (lines.length > VISIBLE_LINE_LIMIT) {
-    rows.push(`ほか ${lines.length - VISIBLE_LINE_LIMIT} 件`)
+  if (lines.length > limit) {
+    rows.push(`ほか ${lines.length - limit} 件`)
   }
+  return label ? [label, ...rows] : rows
+}
+
+export function renderLeftSnapshot(
+  { title, sections, detail = [] }: { title: string; sections: readonly SnapshotSection[]; detail?: readonly string[] },
+  columns: number,
+): string {
+  const heading = [title, "取得時点 · 読み取り専用", ...detail, ""]
+  const rows = sections.flatMap((section, index) => index === 0 ? sectionRows(section) : ["", ...sectionRows(section)])
   return [...heading, ...rows].map((line) => fitLine(line, columns)).join("\r\n")
 }
