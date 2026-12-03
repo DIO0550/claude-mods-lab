@@ -20,7 +20,7 @@ function firstCells(characters: readonly string[], limit: number): string[] {
   return clipped
 }
 
-function fitLine(line: string, columns: number): string {
+export function fitSnapshotLine(line: string, columns: number): string {
   const safe = Array.from(line.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "�"))
   if (safe.reduce((width, character) => width + cells(character), 0) <= columns) {
     return safe.join("")
@@ -49,5 +49,5 @@ export function renderLeftSnapshot(
 ): string {
   const heading = [title, "取得時点 · 読み取り専用", ...detail, ""]
   const rows = sections.flatMap((section, index) => index === 0 ? sectionRows(section) : ["", ...sectionRows(section)])
-  return [...heading, ...rows].map((line) => fitLine(line, columns)).join("\r\n")
+  return [...heading, ...rows].map((line) => fitSnapshotLine(line, columns)).join("\r\n")
 }

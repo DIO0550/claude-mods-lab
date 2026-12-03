@@ -5,7 +5,7 @@ import { renderLeftSnapshot } from "./left-snapshot.ts"
 
 const SECTION_LIMIT = 5
 
-export function renderExplorerSnapshot({ agents, entries }: LeftExplorer, columns: number): string {
+export function renderExplorerSnapshot({ agents, entries }: Pick<LeftExplorer, "agents" | "entries">, columns: number): string {
   return renderLeftSnapshot({
     title: "探索",
     sections: [

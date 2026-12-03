@@ -41,7 +41,7 @@ function presentEntry(entry: WorktreeEntry, changes: FileChanges | null | undefi
   return { title: `${expanded ? "▾" : "·"} ${name}`, mark, suffix: "" }
 }
 
-function previewRows({ Text }: Terminal, preview: NonNullable<Ready["preview"]>, indent: string): Node[] {
+export function filePreviewRows({ Text }: Terminal, preview: NonNullable<Ready["preview"]>, indent: string): Node[] {
   if (preview.kind === "loading") {
     return [Text({ wrap: "truncate-end", children: [`${indent}プレビューを取得中`] })]
   }
@@ -130,12 +130,12 @@ function directoryRows(ui: Terminal, state: Ready, actions: FileActions, path: s
       continue
     }
     if (!framed) {
-      rows.push(...previewRows(ui, preview, `${indent}  `))
+      rows.push(...filePreviewRows(ui, preview, `${indent}  `))
       continue
     }
     rows.push(renderRailCard(ui, [
       Text({ dimColor: true, wrap: "truncate-end", children: ["プレビュー · 読み取り専用"] }),
-      ...previewRows(ui, preview, ""),
+      ...filePreviewRows(ui, preview, ""),
     ], { marginLeft: indent.length }))
   }
   return rows

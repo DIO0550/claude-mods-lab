@@ -15,7 +15,7 @@ test("作業フォルダの worktree 直下だけを読む", async () => {
       return [file]
     },
   })
-  assert.deepEqual(result, { agents: [], entries: [file] })
+  assert.deepEqual(result, { agents: [], entries: [file], root: "/worktree" })
 })
 
 test("Git 管理外ではフォルダを読まず、取れなかったセクションと空の一覧を区別する", async () => {
@@ -23,6 +23,6 @@ test("Git 管理外ではフォルダを読まず、取れなかったセクシ�
     worktreeRoot: async () => null,
     directory: async () => assert.fail("Git 管理外ではフォルダを読まない"),
   }
-  assert.deepEqual(await readLeftExplorer("/work", { subagents: async () => [] }, files), { agents: [], entries: null })
+  assert.deepEqual(await readLeftExplorer("/work", { subagents: async () => [] }, files), { agents: [], entries: null, root: null })
   assert.equal(await readLeftExplorer("/work", { subagents: async () => { throw new Error("no list") } }, files), null)
 })

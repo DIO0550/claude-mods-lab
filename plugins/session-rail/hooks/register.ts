@@ -2,6 +2,7 @@ import type { EngineInterface, On } from "claude-code"
 import type { FileFolderSelection, FileTabAction } from "../src/application/file-tab-state/file-tab-state.ts"
 import { readFolderContents } from "../src/application/file-tab-state/folder-contents.ts"
 import { createRailSummaryState, type RailEvent, type RailTab } from "../src/application/rail-summary-state/rail-summary-state.ts"
+import { ExplorerLocation } from "../src/application/read-left-explorer/explorer-navigation.ts"
 import { readLeftExplorer } from "../src/application/read-left-explorer/read-left-explorer.ts"
 import { readScope, type SummarySources } from "../src/application/read-rail-summary/read-rail-summary.ts"
 import type { SideChatAction } from "../src/application/side-chat-state/side-chat-state.ts"
@@ -9,6 +10,7 @@ import type { SubagentAction } from "../src/application/subagent-list-state/suba
 import { SessionEvent, TurnOrigin } from "../src/domain/session-event.ts"
 import { SessionScope } from "../src/domain/session-summary.ts"
 import type { SideQuestion } from "../src/domain/side-question.ts"
+import { readViewerProgram } from "../src/infrastructure/claude-code/left-viewer.ts"
 import { createSummarySources } from "../src/infrastructure/claude-code/summary-sources.ts"
 import { LEFT_PANE_COLUMNS, LEFT_PANE_MIN_COLUMNS, createTmuxTerminal, type LeftSnapshotPane } from "../src/infrastructure/claude-code/tmux-terminal.ts"
 import { createWorktreeFileSources } from "../src/infrastructure/claude-code/worktree-file-sources.ts"
@@ -19,6 +21,7 @@ import { renderExplorerSnapshot } from "../src/presentation/left-snapshot/explor
 import { renderRailPane } from "../src/presentation/render-rail-pane.ts"
 import { SIDE_CHAT_INPUT_KEY } from "../src/presentation/side-chat/side-chat.ts"
 import { renderSubagentSnapshot } from "../src/presentation/subagent-tab/subagent-snapshot.ts"
+import { createLeftExplorerInteraction } from "./left-explorer.ts"
 
 const COMMAND = "rail"
 const PANE_ID = "claude-mods-lab-session-rail"
@@ -26,8 +29,15 @@ const PANE_OPTIONS = { id: PANE_ID, title: "セッション", columns: 42, rows:
 const PANE_CLOSE_ON_ESCAPE = { ...PANE_OPTIONS, closeOnEscape: true } as const
 
 type RailState = ReturnType<typeof createRailSummaryState>
-type LeftSnapshotRequest = { kind: "changes" | "subagents" | "explorer" } | { kind: "folder"; folder: FileFolderSelection }
-type LeftPreview = { opening: boolean; pane: LeftSnapshotPane | null }
+type StaticRequest = { kind: "changes" | "subagents" } | { kind: "folder"; folder: FileFolderSelection }
+type LeftSnapshotRequest = StaticRequest | { kind: "explorer" }
+type LeftPreview = {
+  opening: boolean
+  pane: LeftSnapshotPane | null
+  interaction: ReturnType<typeof createLeftExplorerInteraction>
+  viewerClock: boolean
+  program?: readonly [string, string]
+}
 
 const LEFT_SNAPSHOT_MESSAGES = {
   changes: { readFailed: "変更ファイルを取得できません。", openFailed: "左に変更一覧を開けませんでした。" },
@@ -65,11 +75,7 @@ async function openWorkspaceTerminal($: EngineInterface, isCurrent: () => boolea
   }
 }
 
-async function readLeftSnapshot($: EngineInterface, sources: SummarySources, request: LeftSnapshotRequest, cwd: string): Promise<string | null> {
-  if (request.kind === "explorer") {
-    const explorer = await readLeftExplorer(cwd, sources, createWorktreeFileSources($))
-    return explorer ? renderExplorerSnapshot(explorer, LEFT_PANE_COLUMNS) : null
-  }
+async function readLeftSnapshot($: EngineInterface, sources: SummarySources, request: StaticRequest, cwd: string): Promise<string | null> {
   if (request.kind === "folder") {
     const contents = await readFolderContents(request.folder, createWorktreeFileSources($)).catch(() => null)
     return contents ? renderFolderSnapshot(contents, LEFT_PANE_COLUMNS) : null
@@ -113,7 +119,19 @@ async function openLeftSnapshot($: EngineInterface, preview: LeftPreview, reques
     const current = await readScope(sources)
     return isCurrent() && SessionScope.equals(scope, current)
   }
-  const text = await readLeftSnapshot($, sources, request, scope.cwd)
+  const explorer = request.kind === "explorer" ? await readLeftExplorer(scope.cwd, sources, createWorktreeFileSources($)) : null
+  let text: string | null = null
+  if (request.kind !== "explorer") {
+    text = await readLeftSnapshot($, sources, request, scope.cwd)
+  }
+  if (explorer) {
+    text = renderExplorerSnapshot(explorer, LEFT_PANE_COLUMNS)
+  }
+  const prepared = explorer && preview.viewerClock ? preview.interaction.prepare(ExplorerLocation.root(explorer)) : null
+  const program = prepared ? preview.program ?? await readViewerProgram($, scope.cwd) : null
+  if (program) {
+    preview.program = program
+  }
   if (!(await isCurrentScope())) {
     return
   }
@@ -125,11 +143,20 @@ async function openLeftSnapshot($: EngineInterface, preview: LeftPreview, reques
     cwd: scope.cwd,
     text,
     previous: preview.pane,
+    interactive: program && prepared ? { program, frame: prepared.frame } : undefined,
     isCurrent: isCurrentScope,
   })
   if (result.kind === "shown") {
     preview.pane = result.pane
+    if (prepared && program && result.pane.viewerWindow && await isCurrentScope()) {
+      preview.interaction.activate(result.pane, scope, prepared)
+      return
+    }
+    preview.interaction.stop($)
     return
+  }
+  if (result.kind === "unavailable" && result.pane) {
+    preview.pane = result.pane
   }
   if (!isCurrent() || result.kind === "cancelled") {
     return
@@ -183,7 +210,7 @@ function dispatch($: EngineInterface, state: RailState, event: RailEvent): void 
 
 export function register(on: On): void {
   const state = createRailSummaryState()
-  const leftPreview: LeftPreview = { opening: false, pane: null }
+  const leftPreview: LeftPreview = { opening: false, pane: null, interaction: createLeftExplorerInteraction(), viewerClock: false }
   let interactiveTerminal = false
 
   on("session.start", async ($, event, next) => {
@@ -198,6 +225,18 @@ export function register(on: On): void {
       immediate: true,
       isTerminalOnly: true,
     })
+    if (!leftPreview.viewerClock && typeof $.clock?.every === "function") {
+      try {
+        const timer = $.clock.every(350, () => {
+          const canRead = () => !!state.pane() && !leftPreview.opening && state.sideChat().kind === "closed"
+          return leftPreview.interaction.poll($, canRead).catch(() => {})
+        })
+        leftPreview.viewerClock = true
+        void Promise.resolve(timer).catch(() => { leftPreview.viewerClock = false })
+      } catch {
+        // タイマー非対応でも従来の読み取り専用一覧を使える。
+      }
+    }
     return next(event)
   })
 
@@ -206,6 +245,7 @@ export function register(on: On): void {
     const panes = await $.ui.panes()
     if (panes.some((pane) => pane.id === PANE_ID)) {
       await $.ui.close({ id: PANE_ID })
+      leftPreview.interaction.stop($)
       dispatch($, state, { kind: "pane-closed" })
       return {}
     }
@@ -223,12 +263,14 @@ export function register(on: On): void {
 
   on("ui.close", ($, event, next) => {
     if (event.id === PANE_ID) {
+      leftPreview.interaction.stop($)
       dispatch($, state, { kind: "pane-closed" })
     }
     return next(event)
   })
 
   on("session.end", ($, event, next) => {
+    leftPreview.interaction.stop($)
     dispatch($, state, SessionEvent.sessionEnded())
     return next(event)
   })
@@ -284,7 +326,10 @@ export function register(on: On): void {
     }
     const tabs = {
       active: state.tab(),
-      select: (tab: RailTab) => dispatch($, state, { kind: "tab-selected", pane, tab }),
+      select: (tab: RailTab) => {
+        leftPreview.interaction.clearDetail($)
+        dispatch($, state, { kind: "tab-selected", pane, tab })
+      },
       subagents: {
         snapshot: state.subagents(),
         dispatch: (action: SubagentAction) => dispatch($, state, { kind: "subagent-control", pane, action }),
@@ -312,7 +357,9 @@ export function register(on: On): void {
         }
       },
     }
-    const overview = { tabs, openTerminal, openLeftExplorer, sideChat }
+    const detail = leftPreview.interaction.detail(snapshot.kind === "ready" ? snapshot.summary.scope : undefined)
+    const explorerDetail = detail ? { detail, close: () => leftPreview.interaction.clearDetail($) } : undefined
+    const overview = { tabs, openTerminal, openLeftExplorer, sideChat, explorerDetail }
     if (snapshot.kind !== "ready") {
       return renderRailPane(ui, layout, snapshot, overview)
     }
