@@ -23,9 +23,9 @@ test("Git のマークを相対パスに対応させ、変更されたファイ�
     { path: ".git/config", state: "added" },
   ])
   assert.deepEqual([...changes.paths], [
-    ["src/deep/file name.ts", "modified"], ["src/new folder", "untracked"], ["docs/deleted.md", "deleted"],
+    ["src/deep/file name.ts", "modified"], ["docs/deleted.md", "deleted"],
   ])
-  assert.deepEqual([...changes.folders], ["src/deep", "src", "docs"])
+  assert.deepEqual([...changes.folders], ["src/deep", "src", "src/new folder", "docs"])
 })
 
 test("変更のある項目とその親フォルダを区別し、似た名前の別の項目は含めない", () => {

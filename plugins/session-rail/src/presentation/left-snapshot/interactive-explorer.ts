@@ -1,11 +1,11 @@
-import type { ExplorerAction, ExplorerLocation } from "../../application/read-left-explorer/explorer-navigation.ts"
+import { EXPLORER_PAGE_SIZE as PAGE_SIZE, type ExplorerAction, type ExplorerLocation } from "../../application/read-left-explorer/explorer-navigation.ts"
 import { WorktreePath } from "../../domain/worktree-files/worktree-files.ts"
 import { folderSnapshotLines } from "../file-tab/folder-snapshot.ts"
 import { subagentSnapshotLines } from "../subagent-tab/subagent-snapshot.ts"
 import { fitSnapshotLine } from "./left-snapshot.ts"
 
 export type ExplorerRow = { text: string; action?: ExplorerAction }
-const PAGE_SIZE = 5
+const CHANGE_MARK = { modified: "M", added: "A", deleted: "D", untracked: "?", conflict: "U" } as const
 
 function pageLinks(section: "agentsOffset" | "entriesOffset", offset: number, total: number): ExplorerRow[] {
   const rows: ExplorerRow[] = []
@@ -18,8 +18,30 @@ function pageLinks(section: "agentsOffset" | "entriesOffset", offset: number, to
   return rows
 }
 
-export function presentInteractiveExplorer(location: ExplorerLocation, columns: number): ExplorerRow[] {
-  const { agents, entries, path, agentsOffset, entriesOffset } = location
+function listRows(location: ExplorerLocation): ExplorerRow[] {
+  const { list, entriesOffset } = location
+  if (list.kind === "search") {
+    const rows: ExplorerRow[] = [{ text: "ファイル検索" }]
+    if (!list.matches) {
+      return [...rows, { text: "検索一覧を取得できません" }]
+    }
+    rows.push({ text: list.partial ? `${list.matches.length} 件 · 一部のみ` : `${list.matches.length} 件` })
+    for (const path of list.matches.slice(entriesOffset, entriesOffset + PAGE_SIZE)) {
+      rows.push({ text: path, action: { kind: "file", path } })
+    }
+    return [...rows, ...pageLinks("entriesOffset", entriesOffset, list.matches.length)]
+  }
+  if (list.kind === "changes") {
+    const rows: ExplorerRow[] = [{ text: "変更ファイル" }]
+    if (!list.entries.length) {
+      return [...rows, { text: "変更ファイルはありません" }]
+    }
+    for (const { path, state } of list.entries.slice(entriesOffset, entriesOffset + PAGE_SIZE)) {
+      rows.push({ text: `${CHANGE_MARK[state]} ${path}`, action: { kind: "file", path } })
+    }
+    return [...rows, ...pageLinks("entriesOffset", entriesOffset, list.entries.length)]
+  }
+  const { agents, entries, path, agentsOffset } = location
   const rows: ExplorerRow[] = [{ text: "探索" }, { text: "" }, { text: "サブエージェント" }]
   if (!agents?.length) {
     rows.push({ text: agents ? "サブエージェントはいません" : "一覧を取得できません" })
@@ -50,5 +72,9 @@ export function presentInteractiveExplorer(location: ExplorerLocation, columns: 
     }
     rows.push(...pageLinks("entriesOffset", entriesOffset, entries.length))
   }
-  return rows.map((row) => ({ ...row, text: fitSnapshotLine(row.text, row.action ? columns - 2 : columns) }))
+  return rows
+}
+
+export function presentInteractiveExplorer(location: ExplorerLocation, columns: number): ExplorerRow[] {
+  return listRows(location).map((row) => ({ ...row, text: fitSnapshotLine(row.text, row.action ? columns - 2 : columns) }))
 }

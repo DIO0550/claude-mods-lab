@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { drawFrame, moveSelection, readFrame } from "../explorer-view.mjs"
+import { drawFrame, moveSelection, readFrame, retainSelection } from "../explorer-view.mjs"
 
 const frame = { revision: 2, lines: ["探索", "dir/", "その他", "file.ts"], selectable: [1, 3] }
 
@@ -28,4 +28,15 @@ test("狭いペインでも選択行を表示し、データに含まれる端�
   assert.match(display, /\x1b\[7m> 名����\x1b\[0m/)
   assert.doesNotMatch(display, /\u009d|\u202e|dir\//)
   assert.equal(display.split("\r\n").length, 3)
+})
+
+test("更新で行が動いても同じ項目を選び、検索語が変われば先頭の一致に戻る", () => {
+  const previous = { ...frame, anchors: [10, 11] }
+  const next = { revision: 3, lines: ["探索", "agent", "dir/", "その他", "file.ts"], selectable: [1, 2, 4], anchors: [12, 10, 11] }
+  assert.deepEqual(readFrame(JSON.stringify(next)), next)
+  assert.equal(retainSelection(previous, next, 3), 4)
+  assert.equal(retainSelection(previous, { ...next, selected: 2 }, 3), 2)
+  assert.equal(retainSelection(previous, { ...next, query: "file" }, 3), 1)
+  assert.equal(readFrame(JSON.stringify({ ...next, anchors: [1, 1, 2] })), null)
+  assert.equal(readFrame(JSON.stringify({ ...next, selected: 3 })), null)
 })

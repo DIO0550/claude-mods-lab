@@ -2,7 +2,7 @@ import type { EngineInterface, On } from "claude-code"
 import type { FileFolderSelection, FileTabAction } from "../src/application/file-tab-state/file-tab-state.ts"
 import { readFolderContents } from "../src/application/file-tab-state/folder-contents.ts"
 import { createRailSummaryState, type RailEvent, type RailTab } from "../src/application/rail-summary-state/rail-summary-state.ts"
-import { ExplorerLocation } from "../src/application/read-left-explorer/explorer-navigation.ts"
+import { ExplorerLocation, readExplorerChanges } from "../src/application/read-left-explorer/explorer-navigation.ts"
 import { readLeftExplorer } from "../src/application/read-left-explorer/read-left-explorer.ts"
 import { readScope, type SummarySources } from "../src/application/read-rail-summary/read-rail-summary.ts"
 import type { SideChatAction } from "../src/application/side-chat-state/side-chat-state.ts"
@@ -120,17 +120,21 @@ async function openLeftSnapshot($: EngineInterface, preview: LeftPreview, reques
     return isCurrent() && SessionScope.equals(scope, current)
   }
   const explorer = request.kind === "explorer" ? await readLeftExplorer(scope.cwd, sources, createWorktreeFileSources($)) : null
-  let text: string | null = null
-  if (request.kind !== "explorer") {
-    text = await readLeftSnapshot($, sources, request, scope.cwd)
-  }
-  if (explorer) {
-    text = renderExplorerSnapshot(explorer, LEFT_PANE_COLUMNS)
-  }
-  const prepared = explorer && preview.viewerClock ? preview.interaction.prepare(ExplorerLocation.root(explorer)) : null
+  const changed = request.kind === "changes" && preview.viewerClock && scope.id ? await readChangedExplorer($, scope.cwd) : null
+  const location = explorer ? ExplorerLocation.root(explorer) : changed
+  const prepared = preview.viewerClock && location ? preview.interaction.prepare(location) : null
   const program = prepared ? preview.program ?? await readViewerProgram($, scope.cwd) : null
+  const interactive = program && prepared ? { program, frame: prepared.frame } : undefined
   if (program) {
     preview.program = program
+  }
+  let text: string | null = null
+  if (interactive) {
+    text = ""
+  } else if (explorer) {
+    text = renderExplorerSnapshot(explorer, LEFT_PANE_COLUMNS)
+  } else if (request.kind !== "explorer") {
+    text = await readLeftSnapshot($, sources, request, scope.cwd)
   }
   if (!(await isCurrentScope())) {
     return
@@ -143,7 +147,7 @@ async function openLeftSnapshot($: EngineInterface, preview: LeftPreview, reques
     cwd: scope.cwd,
     text,
     previous: preview.pane,
-    interactive: program && prepared ? { program, frame: prepared.frame } : undefined,
+    interactive,
     isCurrent: isCurrentScope,
   })
   if (result.kind === "shown") {
@@ -167,6 +171,17 @@ async function openLeftSnapshot($: EngineInterface, preview: LeftPreview, reques
     unavailable: LEFT_SNAPSHOT_MESSAGES[request.kind].openFailed,
   }
   $.ui.toast(messages[result.kind])
+}
+
+async function readChangedExplorer($: EngineInterface, cwd: string): Promise<ExplorerLocation | null> {
+  try {
+    const files = createWorktreeFileSources($)
+    const root = await files.worktreeRoot(cwd)
+    const entries = root ? await readExplorerChanges(root, files) : null
+    return root && entries ? ExplorerLocation.changes(root, entries) : null
+  } catch {
+    return null
+  }
 }
 
 async function showLeftSnapshot($: EngineInterface, preview: LeftPreview, request: LeftSnapshotRequest, isCurrent: () => boolean): Promise<void> {
@@ -287,6 +302,7 @@ export function register(on: On): void {
     const result = await next(event)
     const origin = TurnOrigin.fromAgentId(event.agentId)
     dispatch($, state, SessionEvent.turnCompleted(origin))
+    leftPreview.interaction.noteAgentChange()
     return result
   })
 
@@ -358,7 +374,13 @@ export function register(on: On): void {
       },
     }
     const detail = leftPreview.interaction.detail(snapshot.kind === "ready" ? snapshot.summary.scope : undefined)
-    const explorerDetail = detail ? { detail, close: () => leftPreview.interaction.clearDetail($) } : undefined
+    const explorerDetail = detail ? {
+      ...detail,
+      selectFileView: (kind: typeof detail.fileView.kind) => leftPreview.interaction.selectFileView(
+        $, detail.detail, kind, () => state.pane() === pane && state.sideChat().kind === "closed",
+      ),
+      close: () => leftPreview.interaction.clearDetail($),
+    } : undefined
     const overview = { tabs, openTerminal, openLeftExplorer, sideChat, explorerDetail }
     if (snapshot.kind !== "ready") {
       return renderRailPane(ui, layout, snapshot, overview)

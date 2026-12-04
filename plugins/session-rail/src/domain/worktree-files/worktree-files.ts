@@ -21,29 +21,36 @@ export const WorktreePath = {
 }
 
 export type WorktreeEntry = { path: string; name: string; kind: "dir" | "file" | "link" | "other" }
-type ChangeState = "modified" | "added" | "deleted" | "untracked" | "conflict"
+export type ChangeState = "modified" | "added" | "deleted" | "untracked" | "conflict"
 
 export type FileChanges = {
   paths: ReadonlyMap<string, ChangeState>
   folders: ReadonlySet<string>
+  untrackedFolders: ReadonlySet<string>
 }
 
 export const FileChanges = {
   fromStatus(changes: readonly { path: string; state: ChangeState }[]): FileChanges {
     const paths = new Map<string, ChangeState>()
     const folders = new Set<string>()
+    const untrackedFolders = new Set<string>()
     for (const { path: reportedPath, state } of changes) {
       // Git は未追跡のフォルダを末尾の / 付きでまとめることがある。
       const path = reportedPath.replace(/\/$/, "")
       if (!path || !WorktreePath.isRelative(path)) {
         continue
       }
-      paths.set(path, state)
-      for (let folder = WorktreePath.parent(path); folder; folder = WorktreePath.parent(folder)) {
+      const grouped = reportedPath.endsWith("/")
+      if (grouped && state === "untracked") {
+        untrackedFolders.add(path)
+      } else if (!grouped) {
+        paths.set(path, state)
+      }
+      for (let folder = grouped ? path : WorktreePath.parent(path); folder; folder = WorktreePath.parent(folder)) {
         folders.add(folder)
       }
     }
-    return { paths, folders }
+    return { paths, folders, untrackedFolders }
   },
   includesEntry(changes: FileChanges, entry: WorktreeEntry): boolean {
     return changes.paths.has(entry.path) || (entry.kind === "dir" && changes.folders.has(entry.path))
