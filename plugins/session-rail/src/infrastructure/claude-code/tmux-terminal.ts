@@ -118,6 +118,15 @@ export function createTmuxTerminal($: Host) {
     return written ? { kind: "shown", pane: viewer } : { kind: "unavailable", pane: viewer }
   }
 
+  async function canUpdateViewer(pane: LeftSnapshotPane): Promise<boolean> {
+    const origin = await readPane()
+    if (!origin || !pane.viewerWindow) {
+      return false
+    }
+    const geometry = await readGeometry(origin)
+    return !!geometry && !geometry.zoomed && geometry.window === pane.viewerWindow && await leftGeometry(origin, geometry, pane)
+  }
+
   return {
     async available(): Promise<boolean> {
       try {
@@ -245,15 +254,21 @@ export function createTmuxTerminal($: Host) {
     },
     async updateViewer(pane: LeftSnapshotPane, frame: ViewerFrame, isCurrent: () => Promise<boolean>): Promise<boolean> {
       try {
-        const origin = await readPane()
-        if (!origin || !pane.viewerWindow) {
+        return await canUpdateViewer(pane) && await isCurrent() && await writeFrame(pane, frame)
+      } catch {
+        return false
+      }
+    },
+    async copyViewerPath(pane: LeftSnapshotPane, path: string, isCurrent: () => Promise<boolean>): Promise<boolean> {
+      try {
+        if (!path || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path) || !(await canUpdateViewer(pane)) || !(await isCurrent())) {
           return false
         }
-        const geometry = await readGeometry(origin)
-        if (!geometry || geometry.zoomed || geometry.window !== pane.viewerWindow || !(await leftGeometry(origin, geometry, pane))) {
-          return false
-        }
-        return await isCurrent() && await writeFrame(pane, frame)
+        const result = await $.process.run(
+          ["tmux", "-S", pane.owner.socket, "load-buffer", "-w", "-"],
+          { stdin: path, timeoutMs: TIMEOUT_MS },
+        )
+        return result.exitCode === 0
       } catch {
         return false
       }

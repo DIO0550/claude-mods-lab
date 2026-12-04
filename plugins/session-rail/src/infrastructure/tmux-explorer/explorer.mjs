@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from "node:child_process"
 import { stdin, stdout } from "node:process"
 import { emitKeypressEvents } from "node:readline"
-import { drawFrame, moveSelection, readFrame } from "./explorer-view.mjs"
+import { drawFrame, moveSelection, readFrame, retainSelection } from "./explorer-view.mjs"
 
 if (process.argv[2] === "--probe") {
   console.log(process.execPath)
@@ -21,6 +21,9 @@ let frame = { revision: 0, lines: ["探索一覧を待っています"], selecta
 let selected
 let sequence = 0
 let watcher
+let editor
+let returning = false
+let debounce
 
 function command(args) {
   try {
@@ -33,14 +36,72 @@ function command(args) {
 }
 
 function draw() {
-  stdout.write(drawFrame(frame, selected, stdout.columns || 30, stdout.rows || 24))
+  stdout.write(drawFrame(frame, selected, stdout.columns || 30, stdout.rows || 24, editor?.query))
+}
+
+function shortcut(kind, extra = {}) {
+  if (frame.revision) {
+    command(["set-option", "-p", "-t", pane, choiceOption, JSON.stringify({
+      kind, revision: frame.revision, sequence: ++sequence, row: selected, ...extra,
+    })])
+  }
+}
+
+function openSelected() {
+  if (frame.selectable.includes(selected)) {
+    command(["set-option", "-p", "-t", pane, choiceOption, [frame.revision, selected, ++sequence].join(":")])
+  }
+}
+
+function syncQuery() {
+  if (!editor || editor.query === frame.query) {
+    return
+  }
+  const { query, sent } = editor
+  if (sent?.query !== query || sent?.revision !== frame.revision) {
+    editor.sent = { query, revision: frame.revision }
+    shortcut("search", { query })
+  }
+}
+
+function finishSearch() {
+  if (!editor || !frame.selectable.includes(selected)) {
+    return
+  }
+  editor = undefined
+  openSelected()
+  draw()
+}
+
+function editQuery(query) {
+  if (query === editor.query) {
+    return
+  }
+  editor.query = query
+  editor.open = false
+  clearTimeout(debounce)
+  debounce = setTimeout(syncQuery, 90)
+  draw()
 }
 
 function readView() {
   const next = readFrame(command(["show-options", "-p", "-v", "-q", "-t", pane, frameOption]))
   if (next) {
-    selected = next.revision === frame.revision && next.selectable.includes(selected) ? selected : next.selectable[0]
+    selected = retainSelection(frame, next, selected)
     frame = next
+    if (!frame.revision) {
+      editor = undefined
+      returning = false
+    } else if (returning && frame.query !== undefined) {
+      shortcut("browse")
+    } else if (editor) {
+      // 入力中に古い検索結果が届いても、最後の入力を新しい版で送り直す。
+      if (editor.query !== frame.query) {
+        syncQuery()
+      } else if (editor.open) {
+        finishSearch()
+      }
+    }
     draw()
   }
 }
@@ -66,16 +127,60 @@ process.once("SIGHUP", () => process.exit(0))
 process.once("SIGTERM", () => process.exit(0))
 emitKeypressEvents(stdin)
 stdin.setRawMode(true)
-stdin.on("keypress", (_text, key) => {
-  if (key.name === "q" || (key.ctrl && key.name === "c")) {
+stdin.on("keypress", (value, key) => {
+  if (!key) {
+    return
+  }
+  if ((!editor && key.name === "q") || (key.ctrl && key.name === "c")) {
     process.exit(0)
+  }
+  if (!frame.revision) {
+    return
+  }
+  if (key.name === "escape") {
+    if (editor || frame.query !== undefined) {
+      editor = undefined
+      returning = true
+      if (frame.query !== undefined) {
+        shortcut("browse")
+      }
+      draw()
+    }
+    return
   }
   if (key.name === "up" || key.name === "down") {
     selected = moveSelection(frame, selected, key.name === "up" ? -1 : 1)
     draw()
+    return
   }
-  if ((key.name === "return" || key.name === "enter") && frame.selectable.includes(selected)) {
-    command(["set-option", "-p", "-t", pane, choiceOption, [frame.revision, selected, ++sequence].join(":")])
+  if (key.name === "return" || key.name === "enter") {
+    if (!editor) {
+      openSelected()
+    } else if (editor.query === frame.query) {
+      finishSearch()
+    } else {
+      editor.open = true
+      syncQuery()
+    }
+    return
+  }
+  if (editor) {
+    if (key.name === "backspace") {
+      editQuery([...editor.query].slice(0, -1).join(""))
+    } else if (value && !key.ctrl && !key.meta && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value) && editor.query.length + value.length <= 120) {
+      editQuery(editor.query + value)
+    }
+    return
+  }
+  if (value === "/") {
+    returning = false
+    editor = { query: frame.query ?? "" }
+    syncQuery()
+    draw()
+  } else if (!key.ctrl && !key.meta && key.name === "r") {
+    shortcut("refresh")
+  } else if (!key.ctrl && !key.meta && key.name === "y" && frame.selectable.includes(selected)) {
+    shortcut("copy")
   }
 })
 stdout.on("resize", draw)

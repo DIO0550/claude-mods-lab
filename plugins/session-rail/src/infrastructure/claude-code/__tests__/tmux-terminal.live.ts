@@ -159,3 +159,54 @@ test("実 tmux で空ペインを探索用に切り替え、別の一覧も同�
   assert.doesNotMatch(screen(), /> src\//)
   assert.deepEqual(new Set(panes()), new Set([`${origin} 31 110 1`, `${viewer} 0 30 0`]))
 })
+
+test("実 tmux で検索・選択・更新・相対パスコピーを続けて操作できる", options, async (t) => {
+  const { origin, panes, request, terminal, tmux } = fixture(t, 141)
+  const frame = { revision: 20, lines: ["Explorer", "src/", "README.md"], selectable: [1, 2], anchors: [1, 2] }
+  const interactive = await terminal.openLeftSnapshot({
+    ...request, text: "", interactive: { program: [process.execPath, script], frame },
+  })
+  assert.ok(interactive.kind === "shown", interactive.kind)
+  const { pane } = interactive
+  const screen = () => tmux("capture-pane", "-p", "-t", pane.id)
+  const read = async () => (await terminal.readViewerChoice(pane))?.choice ?? undefined
+  await waitFor("探索が表示されなかった", () => screen().includes("> src/") ? true : undefined)
+  tmux("send-keys", "-l", "-t", pane.id, "/src/query.ts")
+  tmux("send-keys", "-t", pane.id, "Enter")
+  await waitFor("q と y を含む検索語が届かなかった", async () => {
+    const choice = await read()
+    return choice?.kind === "search" && choice.query === "src/query.ts" ? choice : undefined
+  })
+  const results = { revision: 21, lines: ["Search", "src/query.ts"], selectable: [1], anchors: [3], query: "src/query.ts" }
+  assert.equal(await terminal.updateViewer(pane, results, request.isCurrent), true)
+  const open = await waitFor("検索結果を待った Enter が右への選択にならなかった", async () => {
+    const choice = await read()
+    return choice?.revision === 21 && choice.kind === undefined ? choice : undefined
+  })
+  assert.equal(open.row, 1)
+
+  tmux("send-keys", "-t", pane.id, "r")
+  const refresh = await waitFor("r が届かなかった", async () => {
+    const choice = await read()
+    return choice?.kind === "refresh" ? choice : undefined
+  })
+  assert.equal(refresh.row, 1)
+  const refreshed = { ...results, revision: 22, lines: ["Search", "other/query.ts", "src/query.ts"], selectable: [1, 2], anchors: [4, 3] }
+  assert.equal(await terminal.updateViewer(pane, refreshed, request.isCurrent), true)
+  await waitFor("更新後に選択を維持できなかった", () => screen().includes("> src/query.ts") && screen().includes("other/query.ts") ? true : undefined)
+  tmux("send-keys", "-t", pane.id, "y")
+  const copy = await waitFor("y が届かなかった", async () => {
+    const choice = await read()
+    return choice?.kind === "copy" ? choice : undefined
+  })
+  assert.equal(copy.row, 2)
+  assert.equal(await terminal.copyViewerPath(pane, "src/query name; #.ts", request.isCurrent), true)
+  assert.equal(tmux("show-buffer"), "src/query name; #.ts")
+  assert.equal(await terminal.copyViewerPath(pane, "line\nbreak", request.isCurrent), false)
+  tmux("send-keys", "-t", pane.id, "Escape")
+  await waitFor("Esc が届かなかった", async () => {
+    const choice = await read()
+    return choice?.kind === "browse" ? choice : undefined
+  })
+  assert.ok(panes().includes(`${origin} 31 110 1`))
+})

@@ -1,13 +1,15 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { setImmediate } from "node:timers/promises"
 import type { FsBytes } from "claude-code"
 import { VIEWER_CHOICE, VIEWER_FRAME, type ViewerFrame } from "../../src/infrastructure/claude-code/left-viewer.ts"
 import { entry, withFiles } from "./support/file-harness.ts"
-import { CWD, ROOT } from "./support/rail-harness.ts"
+import { CWD, ROOT, textNodes } from "./support/rail-harness.ts"
 import { agent } from "./support/subagent.ts"
 import { response, withTmux } from "./support/tmux.ts"
 
 const EXPLORER = "session-rail-left-explorer"
+const CHANGES = "session-rail-left-changes"
 const ROOT_SNAPSHOT = "session-rail-left-folder-"
 const FILES = "session-rail-tab-files"
 const OVERVIEW = "session-rail-tab-overview"
@@ -16,6 +18,8 @@ function fixture() {
   const rail = withFiles(withTmux())
   const frames: ViewerFrame[] = []
   const viewer = { pick: "", live: true, window: "@7", allowed: true }
+  const repo = { index: "? README.md\0? src/index.ts\0? deep/only.md\0", staged: "", unstaged: "" }
+  const readsGit: { args: readonly string[]; cwd?: string }[] = []
   let onTick: (() => Promise<void>) | undefined
   let sequence = 0
   Object.assign(rail.api, { clock: { every: async (_ms: number, fn: () => Promise<void>) => { onTick = fn } } })
@@ -25,6 +29,13 @@ function fixture() {
     if (args[0] === "node") {
       assert.deepEqual(args.slice(1), ["/plugins/Session Rail/src/infrastructure/tmux-explorer/explorer.mjs", "--probe"])
       return response("/tools/node/bin/node\n", viewer.allowed ? 0 : 1)
+    }
+    if (args[0] === "git" && (args.includes("--stage") || (args.includes("--literal-pathspecs") && args.includes("diff")))) {
+      readsGit.push({ args, cwd: options.cwd })
+      if (args[2] === "ls-files") {
+        return response(repo.index)
+      }
+      return response(args.includes("--cached") ? repo.staged : repo.unstaged)
     }
     if (args[3] === "split-window" && args.includes("--")) {
       rail.tmux.push({ args, stdin: options.stdin })
@@ -44,6 +55,10 @@ function fixture() {
       const dead = viewer.live ? 0 : 1
       return response(`5391 ${viewer.window} %43 ${dead}|${viewer.pick}\n`)
     }
+    if (args[3] === "load-buffer") {
+      rail.tmux.push({ args, stdin: options.stdin })
+      return response("")
+    }
     return run(args, options)
   }
   async function tick() {
@@ -56,7 +71,7 @@ function fixture() {
     return frame
   }
   return {
-    ...rail, frames, viewer, lastFrame, tick,
+    ...rail, frames, viewer, repo, readsGit, lastFrame, tick,
     async start() {
       await rail.fire("session.start", { isInteractive: true, surface: "terminal" })
       await rail.open()
@@ -66,6 +81,13 @@ function fixture() {
       const row = frame.lines.indexOf(label)
       assert.ok(frame.selectable.includes(row), label)
       viewer.pick = `${frame.revision}:${row}:${++sequence}`
+      await tick()
+    },
+    async shortcut(kind: string, label?: string, query?: string) {
+      const frame = lastFrame()
+      const row = label ? frame.lines.indexOf(label) : undefined
+      assert.ok(row === undefined || frame.selectable.includes(row), label)
+      viewer.pick = JSON.stringify({ kind, revision: frame.revision, row, query, sequence: ++sequence })
       await tick()
     },
   }
@@ -205,4 +227,143 @@ test("右のタブ切り替えを詳細の遅い応答で上書きしない", as
   const shown = await rail.render("dock")
   assert.ok(shown.includes(ROOT))
   assert.ok(!shown.includes("古いプレビュー"))
+})
+
+test("検索は開いていない階層も絞り込み、Esc 相当の操作で以前のフォルダと選択に戻る", async () => {
+  const rail = fixture()
+  await rail.start()
+  await rail.press(EXPLORER)
+  await rail.choose("src/")
+  await rail.shortcut("search", "index.ts", "only")
+  assert.equal(rail.lastFrame().query, "only")
+  assert.ok(rail.lastFrame().lines.includes("deep/only.md"))
+  assert.deepEqual(rail.reads, [])
+  await rail.shortcut("search", undefined, "index")
+  assert.equal(rail.readsGit.length, 1)
+  assert.equal(rail.readsGit[0].cwd, ROOT)
+  await rail.choose("src/index.ts")
+  assert.ok((await rail.render("dock")).includes("hello 日本語"))
+  await rail.shortcut("browse")
+  assert.ok(rail.lastFrame().lines.includes("フォルダ ./src/"))
+  assert.equal(rail.lastFrame().lines[rail.lastFrame().selected!], "index.ts")
+})
+
+test("更新で選択したファイルのページを保ち、検索結果を作り直す", async () => {
+  const rail = fixture()
+  rail.folders.set(ROOT, Array.from({ length: 6 }, (_, index) => entry(`file-${index + 1}.txt`)))
+  await rail.start()
+  await rail.press(EXPLORER)
+  await rail.choose("次の一覧 ›")
+  rail.folders.get(ROOT)?.unshift(entry("000.txt"))
+  await rail.shortcut("refresh", "file-6.txt")
+  const frame = rail.lastFrame()
+  assert.equal(frame.lines[frame.selected!], "file-6.txt")
+  assert.equal(rail.tmux.filter(({ args }) => args[3] === "split-window").length, 1)
+  await rail.shortcut("search", "file-6.txt", "only")
+  rail.repo.index += "? other/only.txt\0"
+  await rail.shortcut("refresh", "deep/only.md")
+  const refreshed = rail.lastFrame()
+  assert.equal(refreshed.query, "only")
+  assert.equal(refreshed.lines[refreshed.selected!], "deep/only.md")
+  assert.ok(refreshed.lines.includes("other/only.txt"))
+  await rail.shortcut("browse")
+  assert.ok(rail.lastFrame().lines.includes("file-6.txt"))
+})
+
+test("サブエージェントの完了・失敗で左と右の詳細を更新し、フォルダは再取得しない", async () => {
+  const rail = fixture()
+  rail.api.sessionState.agents = [agent("one", { name: "検証係" })]
+  await rail.start()
+  await rail.press(EXPLORER)
+  await rail.choose("実行中 検証係")
+  const before = [...rail.listed]
+  const frame = rail.lastFrame()
+  rail.api.sessionState.agents = [
+    agent("two", { name: "調査係", status: "failed" }),
+    agent("one", { name: "検証係", status: "completed" }),
+  ]
+  await rail.fire("turn.complete", { agentId: "one" })
+  await rail.tick()
+  const after = rail.lastFrame()
+  assert.ok(after.lines.includes("完了 検証係"))
+  assert.ok(after.lines.includes("失敗 調査係"))
+  assert.equal(after.anchors?.[after.selectable.indexOf(after.lines.indexOf("完了 検証係"))], frame.anchors?.[0])
+  assert.deepEqual(rail.listed, before)
+  assert.ok((await rail.render("dock")).includes("▾ 完了 · 検証係"))
+})
+
+test("相対パスを入力欄に送らず tmux バッファへコピーし、見えていない行や古い世代は拒む", async () => {
+  const rail = fixture()
+  await rail.start()
+  await rail.press(EXPLORER)
+  await rail.shortcut("copy", "src/") // フォルダはコピーしない。
+  const previous = rail.lastFrame()
+  await rail.choose("src/")
+  rail.viewer.pick = JSON.stringify({ kind: "copy", revision: previous.revision, sequence: 50, row: previous.lines.indexOf("README.md") })
+  await rail.tick()
+  await rail.shortcut("copy", "index.ts")
+  const copied = rail.tmux.filter(({ args }) => args[3] === "load-buffer")
+  assert.equal(copied.length, 1)
+  assert.deepEqual(copied[0].args.slice(3), ["load-buffer", "-w", "-"])
+  assert.equal(copied[0].stdin, "src/index.ts")
+  assert.deepEqual(rail.reads, [])
+  assert.deepEqual(rail.api.commandRuns, [])
+  assert.deepEqual(rail.api.focusCalls, [])
+})
+
+test("変更一覧から削除ファイルの緑・赤の差分を開き、本文と切り替えられる", async () => {
+  const rail = fixture()
+  const stat = rail.api.fs.stat
+  rail.api.fs.stat = async (path, options) => {
+    if (path === ROOT + "/deleted.txt") {
+      throw new Error("deleted")
+    }
+    return stat(path, options)
+  }
+  rail.api.vcs.status = async () => ({ changes: [{ path: "deleted.txt", state: "deleted" }], unpublished: 0 })
+  rail.repo.unstaged = "@@ -1 +0,0 @@\n-old line\n"
+  rail.repo.staged = "@@ -1 +1 @@\n+staged line\n"
+  await rail.start()
+  await rail.press(CHANGES)
+  assert.deepEqual(rail.readsGit, [])
+  await rail.choose("D deleted.txt")
+  await setImmediate()
+  const lines = await rail.render("dock")
+  assert.ok(lines.includes("未ステージ"), lines.join("\n"))
+  assert.ok(lines.includes("ステージ済み"))
+  const nodes = textNodes(await rail.renderTree("dock"))
+  assert.ok(nodes.some(({ backgroundColor, children }) => backgroundColor === "diffAdded" && children?.[0] === "+staged line"))
+  assert.ok(nodes.some(({ backgroundColor, children }) => backgroundColor === "diffRemoved" && children?.[0] === "-old line"))
+  assert.ok(rail.readsGit.every(({ args, cwd }) => cwd === ROOT && args.at(-1) === "deleted.txt" && args.includes("--literal-pathspecs")))
+  await rail.press("session-rail-explorer-body")
+  assert.ok((await rail.render("dock")).includes("このファイルを読み取れません"))
+  await rail.press("session-rail-explorer-diff")
+  assert.ok((await rail.render("dock")).includes("-old line"))
+  assert.deepEqual(rail.reads, [])
+})
+
+test("本文に戻ったあと、遅れて返った差分で右の表示を上書きしない", async () => {
+  const rail = fixture()
+  await rail.start()
+  await rail.press(EXPLORER)
+  await rail.choose("README.md")
+  const run = rail.api.process.run
+  const started = Promise.withResolvers<void>()
+  const waiting = Promise.withResolvers<ReturnType<typeof response>>()
+  rail.api.process.run = async (args, options) => {
+    if (args.includes("--literal-pathspecs") && args.includes("diff")) {
+      started.resolve()
+      return waiting.promise
+    }
+    return run(args, options)
+  }
+  const pending = rail.press("session-rail-explorer-diff")
+  await started.promise
+  assert.ok((await rail.render("dock")).includes("差分を取得中"))
+  await rail.press("session-rail-explorer-body")
+  waiting.resolve(response("@@ -1 +1 @@\n+late diff\n"))
+  await pending
+  const lines = await rail.render("dock")
+  assert.ok(lines.includes("hello 日本語"))
+  assert.ok(!lines.includes("+late diff"))
 })

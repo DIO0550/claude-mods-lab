@@ -89,7 +89,7 @@ function directoryRows(ui: Terminal, state: Ready, actions: FileActions, path: s
     }))
   }
   if (directory.entries.length === 0) {
-    if (state.filter === "changed" && state.changes?.paths.get(path) === "untracked") {
+    if (state.filter === "changed" && state.changes?.untrackedFolders.has(path)) {
       return [...rows, Text({ children: [`${indent}未追跡の内訳は「すべて表示」へ`] })]
     }
     const message = state.filter === "changed" ? "表示できる変更項目はありません" : "空のフォルダ"

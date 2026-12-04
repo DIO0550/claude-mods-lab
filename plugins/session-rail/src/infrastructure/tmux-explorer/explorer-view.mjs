@@ -16,7 +16,7 @@ export function readFrame(value) {
     return null
   }
   try {
-    const { revision, lines, selectable } = JSON.parse(value)
+    const { revision, lines, selectable, anchors, selected, query } = JSON.parse(value)
     if (!Number.isSafeInteger(revision) || revision < 0 || !Array.isArray(lines) || lines.length > 64) {
       return null
     }
@@ -29,7 +29,22 @@ export function readFrame(value) {
     if (revision === 0 && selectable.length) {
       return null
     }
-    return { revision, lines, selectable }
+    if (anchors !== undefined && (!Array.isArray(anchors) || anchors.length !== selectable.length
+      || !anchors.every((id) => Number.isSafeInteger(id) && id > 0) || new Set(anchors).size !== anchors.length)) {
+      return null
+    }
+    if (selected !== undefined && !selectable.includes(selected)) {
+      return null
+    }
+    if (query !== undefined && (revision === 0 || typeof query !== "string" || query.length > 120 || /[\p{C}\p{Zl}\p{Zp}]/u.test(query))) {
+      return null
+    }
+    return {
+      revision, lines, selectable,
+      ...(anchors === undefined ? {} : { anchors }),
+      ...(selected === undefined ? {} : { selected }),
+      ...(query === undefined ? {} : { query }),
+    }
   } catch {
     return null
   }
@@ -43,8 +58,47 @@ export function moveSelection(frame, selected, step) {
   return frame.selectable[Math.max(0, Math.min(index + step, frame.selectable.length - 1))]
 }
 
-export function drawFrame(frame, selected, width, height) {
-  const visible = Math.max(1, height - 1)
+export function retainSelection(previous, next, selected) {
+  if (next.revision === previous.revision && next.selectable.includes(selected)) {
+    return selected
+  }
+  if (next.selected !== undefined) {
+    return next.selected
+  }
+  if (previous.query === next.query && previous.anchors && next.anchors) {
+    const anchor = previous.anchors[previous.selectable.indexOf(selected)]
+    const match = next.anchors.indexOf(anchor)
+    if (match >= 0) {
+      return next.selectable[match]
+    }
+  }
+  return next.selectable[0]
+}
+
+function controls(frame, editor, width, height) {
+  if (height < 2) {
+    return []
+  }
+  if (!frame.revision) {
+    return ["q 閉じる"]
+  }
+  if (editor !== undefined || frame.query !== undefined) {
+    const query = editor ?? frame.query
+    const pending = editor !== undefined && frame.query !== editor ? " …" : ""
+    const extra = height >= 7 ? ["↑↓ Enter · Esc 戻る", ...(editor === undefined ? ["r 更新 · y コピー · q"] : [])] : []
+    const prompt = "/" + query + pending
+    if (fitLine(prompt, width) === prompt) {
+      return [prompt, ...extra]
+    }
+    const tail = [...fitLine([...query].reverse().join(""), width - 4)].reverse().join("")
+    return ["/…" + tail + pending, ...extra]
+  }
+  return height >= 7 ? ["↑↓ 選択 · Enter · / 検索", "r 更新 · y コピー · q"] : ["Enter · / · r · y · q"]
+}
+
+export function drawFrame(frame, selected, width, height, editor) {
+  const hints = controls(frame, editor, width, height)
+  const visible = Math.max(1, height - hints.length)
   const start = Math.max(0, (selected ?? 0) - visible + 1)
   const lines = frame.lines.slice(start, start + visible).map((line, index) => {
     const row = index + start
@@ -54,9 +108,6 @@ export function drawFrame(frame, selected, width, height) {
     }
     return fitLine(prefix + line, width)
   })
-  if (height > 1) {
-    const hint = frame.selectable.length ? "↑↓ 選択 · Enter · q" : "q で閉じる"
-    lines.push(fitLine(hint, width))
-  }
+  lines.push(...hints.map((hint) => fitLine(hint, width)))
   return "\x1b[2J\x1b[H" + lines.join("\r\n")
 }
