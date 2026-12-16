@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises"
 import type { FsBytes } from "claude-code"
 import { VIEWER_CHOICE, VIEWER_FRAME, type ViewerFrame } from "../../src/infrastructure/claude-code/left-viewer.ts"
 import { entry, withFiles } from "./support/file-harness.ts"
-import { CWD, ROOT, textNodes } from "./support/rail-harness.ts"
+import { CWD, ROOT, nodes, textNodes } from "./support/rail-harness.ts"
 import { agent } from "./support/subagent.ts"
 import { response, withTmux } from "./support/tmux.ts"
 
@@ -138,7 +138,9 @@ test("左のサブエージェントを選ぶと最新の状態を右に出し�
   rail.api.sessionState.agents = [agent("one", { name: "検証係", status: "completed", label: "結果を確認済み" })]
   await rail.choose("実行中 検証係")
   const shown = await rail.render("dock")
-  assert.ok(shown.includes("▾ 完了 · 検証係"))
+  assert.ok(shown.includes("検証係"))
+  assert.ok(shown.includes("● 完了"))
+  assert.ok(!shown.some((line) => line.includes("▾")))
   assert.ok(shown.includes("進捗 結果を確認済み"))
   await rail.press(FILES)
   assert.ok(!(await rail.render("dock")).includes("進捗 結果を確認済み"))
@@ -289,7 +291,10 @@ test("サブエージェントの完了・失敗で左と右の詳細を更新�
   assert.ok(after.lines.includes("失敗 調査係"))
   assert.equal(after.anchors?.[after.selectable.indexOf(after.lines.indexOf("完了 検証係"))], frame.anchors?.[0])
   assert.deepEqual(rail.listed, before)
-  assert.ok((await rail.render("dock")).includes("▾ 完了 · 検証係"))
+  const updated = await rail.render("dock")
+  assert.ok(updated.includes("検証係"))
+  assert.ok(updated.includes("● 完了"))
+  assert.ok(!updated.some((line) => line.includes("▾")))
 })
 
 test("相対パスを入力欄に送らず tmux バッファへコピーし、見えていない行や古い世代は拒む", async () => {
@@ -331,9 +336,15 @@ test("変更一覧から削除ファイルの緑・赤の差分を開き、本�
   const lines = await rail.render("dock")
   assert.ok(lines.includes("未ステージ"), lines.join("\n"))
   assert.ok(lines.includes("ステージ済み"))
-  const nodes = textNodes(await rail.renderTree("dock"))
-  assert.ok(nodes.some(({ backgroundColor, children }) => backgroundColor === "diffAdded" && children?.[0] === "+staged line"))
-  assert.ok(nodes.some(({ backgroundColor, children }) => backgroundColor === "diffRemoved" && children?.[0] === "-old line"))
+  const tree = await rail.renderTree("dock")
+  const texts = textNodes(tree)
+  assert.ok(texts.some(({ backgroundColor, color, children }) => backgroundColor === "diffAdded" && color === "text" && children?.[0] === "+staged line"))
+  assert.ok(texts.some(({ backgroundColor, color, children }) => backgroundColor === "diffRemoved" && color === "text" && children?.[0] === "-old line"))
+  const diffTab = nodes(tree).find(({ key }) => key === "session-rail-explorer-diff")
+  const diffPill = diffTab?.children?.[0]
+  assert.ok(diffPill && typeof diffPill !== "string" && diffPill.backgroundColor === "claude" && diffPill.color === "#171717" && diffPill.weight === "semibold")
+  assert.ok(diffPill.children?.some((child) => typeof child !== "string" && child.underline === true && child.children?.[0] === "差分"))
+  assert.ok(nodes(tree).some((node) => node.marginTop === 1 && textNodes(node).some(({ children }) => children?.[0] === "ステージ済み")))
   assert.ok(rail.readsGit.every(({ args, cwd }) => cwd === ROOT && args.at(-1) === "deleted.txt" && args.includes("--literal-pathspecs")))
   await rail.press("session-rail-explorer-body")
   assert.ok((await rail.render("dock")).includes("このファイルを読み取れません"))
@@ -366,4 +377,27 @@ test("本文に戻ったあと、遅れて返った差分で右の表示を上�
   const lines = await rail.render("dock")
   assert.ok(lines.includes("hello 日本語"))
   assert.ok(!lines.includes("+late diff"))
+})
+
+test("サイドチャット下書き中に別タブへ移っても左探索が動き、概要に戻ると下書きを残す", async () => {
+  const rail = fixture()
+  await rail.start()
+  await rail.press(EXPLORER)
+  await rail.press("session-rail-open-side-chat")
+  const input = await rail.input("session-rail-side-chat-question")
+  input.change("あとで送る質問")
+
+  await rail.choose("README.md")
+  assert.deepEqual(rail.reads, [])
+  assert.ok((await rail.render("dock")).includes("キャンセル"))
+
+  await rail.press(FILES)
+  await rail.tick()
+  const shown = await rail.render("dock")
+  assert.ok(shown.includes("README.md"))
+  assert.ok(shown.includes("hello 日本語"))
+
+  await rail.press(OVERVIEW)
+  assert.ok((await rail.render("dock")).includes("キャンセル"))
+  assert.equal((await rail.input("session-rail-side-chat-question")).value, "あとで送る質問")
 })

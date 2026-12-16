@@ -69,8 +69,8 @@ export function renderSubagentTab(
       ] })
       return renderRailCard({ Box }, [
         heading,
-        Text({ dimColor: true, wrap: "truncate-middle", children: [row.task] }),
-        ...row.details.map((text) => Text({ wrap: "truncate-middle", children: [text] })),
+        Text({ dimColor: true, wrap: expanded ? "wrap" : "truncate-middle", children: [row.task] }),
+        ...row.details.map((text) => Text({ wrap: "wrap", children: [text] })),
       ], { borderColor: expanded ? "planMode" : "subtle", marginTop: 1 })
     }
     return Box({ flexDirection: "column", children: [

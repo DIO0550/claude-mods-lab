@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
 import type { CommandRunResult } from "claude-code"
-import { harness, PANE_ID } from "./support/rail-harness.ts"
+import { harness, PANE_ID, textNodes } from "./support/rail-harness.ts"
 
 const OPEN = "session-rail-open-side-chat"
 const CANCEL = "session-rail-side-chat-cancel"
@@ -24,6 +24,7 @@ test("概要だけに操作を出し、質問欄を開いてもコマンドを�
   await open()
 
   assert.equal((await rail.input(INPUT, "inline")).value, "")
+  assert.equal(textNodes(await rail.renderTree("dock")).find(({ children }) => children?.[0] === LABEL)?.weight, "semibold")
   assert.deepEqual(rail.api.focusCalls, [{ requestId: PANE_ID, key: INPUT }])
   assert.deepEqual(rail.api.commandRuns, [])
 })
@@ -65,6 +66,10 @@ test("送信できないときは質問を残して手動実行を案内する",
   input.submit(" 残してほしい質問 ")
   await setImmediate()
   assert.ok((await rail.render("dock")).some((line) => line.includes("本編で /btw 質問 を実行")))
+  assert.equal(
+    textNodes(await rail.renderTree("dock")).find(({ children }) => typeof children?.[0] === "string" && children[0].includes("本編で /btw 質問 を実行"))?.color,
+    "error",
+  )
   assert.equal((await rail.input(INPUT)).value, " 残してほしい質問 ")
   rail.api.command.run = run
   const retry = await rail.input(INPUT)

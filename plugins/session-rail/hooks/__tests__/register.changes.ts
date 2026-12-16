@@ -145,3 +145,39 @@ test("差分ボタンは /diff を呼び、起動できないときは手動実�
   await (await rail.buttonPress(DIFF, "inline"))()
   assert.deepEqual(rail.api.toasts, ["差分を直接開けません。プロンプトで /diff を実行してください。"])
 })
+
+test("幅が狭いときは PR 差分と CI を縦に積み、2,048 文字を超える URL にはリンクを付けない", async () => {
+  const rail = harness()
+  rail.api.sessionState.gh = { ...rail.api.sessionState.gh, exitCode: 0, stdout: JSON.stringify(pr), stderr: "" }
+  await open(rail)
+
+  const wide = await rail.renderTree("dock", 42)
+  const wideRow = nodes(wide).find((node) =>
+    node.flexDirection === "row"
+    && textNodes(node).some(({ children }) => children?.[0] === "PR差分 ")
+    && textNodes(node).some(({ children }) => children?.[0] === "CI 成功"),
+  )
+  assert.ok(wideRow)
+  assert.ok(wideRow.children?.some((child) => typeof child !== "string" && child.minWidth === 0 && child.flexShrink === 1))
+  assert.ok(wideRow.children?.some((child) => typeof child !== "string" && child.flexShrink === 0 && textNodes(child).some(({ children }) => children?.[0] === "CI 成功")))
+
+  const narrow = await rail.renderTree("dock", 36)
+  assert.ok(!nodes(narrow).some((node) =>
+    node.flexDirection === "row"
+    && textNodes(node).some(({ children }) => children?.[0] === "PR差分 ")
+    && textNodes(node).some(({ children }) => children?.[0] === "CI 成功"),
+  ))
+
+  rail.api.sessionState.gh = {
+    ...rail.api.sessionState.gh,
+    exitCode: 0,
+    stdout: JSON.stringify({ ...pr, url: `https://github.com/owner/${"a".repeat(2050)}/pull/7` }),
+    stderr: "",
+  }
+  await rail.fire("turn.complete", {})
+  await setImmediate()
+  const noLink = await rail.renderTree("dock")
+  assert.deepEqual(links(noLink), [])
+  assert.ok((await rail.render("dock")).includes("PR #7"))
+  assert.equal(textNodes(noLink).find(({ children }) => children?.[0] === "PR #7")?.underline, false)
+})

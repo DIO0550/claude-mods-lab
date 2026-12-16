@@ -40,3 +40,21 @@ test("更新で行が動いても同じ項目を選び、検索語が変われ�
   assert.equal(readFrame(JSON.stringify({ ...next, anchors: [1, 1, 2] })), null)
   assert.equal(readFrame(JSON.stringify({ ...next, selected: 3 })), null)
 })
+
+test("長い検索語の末尾と読み込み表示を幅に収め、7 行以上では区切り線と案内を薄く出す", () => {
+  const width = 24
+  const cjk = drawFrame(frame, 1, width, 7, "とても長い日本語の検索語")
+  const rows = cjk.split("\r\n")
+  assert.equal(rows.length, 7)
+  assert.equal(rows[4], `\x1b[2m${"-".repeat(width)}\x1b[0m`)
+  assert.match(rows[5] ?? "", /^\/….*の検索語 …$/)
+  assert.doesNotMatch(rows[5] ?? "", /^\x1b\[2m/)
+  assert.match(rows[6] ?? "", /^\x1b\[2m.*Esc 戻る\x1b\[0m$/)
+  const promptColumns = Array.from(rows[5] ?? "").reduce((total, ch) => total + ((ch.codePointAt(0) ?? 0) < 128 ? 1 : 2), 0)
+  assert.ok(promptColumns <= width)
+
+  const ascii = drawFrame(frame, 1, 16, 7, "very/long/ascii/query.ts")
+  const asciiPrompt = ascii.split("\r\n")[5] ?? ""
+  assert.match(asciiPrompt, /^\/….*query\.ts …$/)
+  assert.ok(asciiPrompt.length <= 16)
+})
