@@ -1,3 +1,11 @@
+function cellWidth(text) {
+  let columns = 0
+  for (const character of text) {
+    columns += character.codePointAt(0) < 128 ? 1 : 2
+  }
+  return columns
+}
+
 function fitLine(text, width) {
   let columns = 0
   let visible = ""
@@ -90,7 +98,8 @@ function controls(frame, editor, width, height) {
     if (fitLine(prompt, width) === prompt) {
       return [prompt, ...extra]
     }
-    const tail = [...fitLine([...query].reverse().join(""), width - 4)].reverse().join("")
+    const budget = Math.max(0, width - cellWidth("/…") - cellWidth(pending))
+    const tail = [...fitLine([...query].reverse().join(""), budget)].reverse().join("")
     return ["/…" + tail + pending, ...extra]
   }
   return height >= 7 ? ["↑↓ 選択 · Enter · / 検索", "r 更新 · y コピー · q"] : ["Enter · / · r · y · q"]
@@ -98,7 +107,8 @@ function controls(frame, editor, width, height) {
 
 export function drawFrame(frame, selected, width, height, editor) {
   const hints = controls(frame, editor, width, height)
-  const visible = Math.max(1, height - hints.length)
+  const divider = hints.length > 0 && height >= 7 ? 1 : 0
+  const visible = Math.max(1, height - hints.length - divider)
   const start = Math.max(0, (selected ?? 0) - visible + 1)
   const lines = frame.lines.slice(start, start + visible).map((line, index) => {
     const row = index + start
@@ -108,6 +118,13 @@ export function drawFrame(frame, selected, width, height, editor) {
     }
     return fitLine(prefix + line, width)
   })
-  lines.push(...hints.map((hint) => fitLine(hint, width)))
+  if (divider) {
+    lines.push("\x1b[2m" + "-".repeat(Math.max(0, width)) + "\x1b[0m")
+  }
+  const searchPrompt = Boolean(frame.revision) && (editor !== undefined || frame.query !== undefined)
+  lines.push(...hints.map((hint, index) => {
+    const fitted = fitLine(hint, width)
+    return searchPrompt && index === 0 ? fitted : "\x1b[2m" + fitted + "\x1b[0m"
+  }))
   return "\x1b[2J\x1b[H" + lines.join("\r\n")
 }

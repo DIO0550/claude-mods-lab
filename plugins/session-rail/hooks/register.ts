@@ -228,6 +228,8 @@ export function register(on: On): void {
   const leftPreview: LeftPreview = { opening: false, pane: null, interaction: createLeftExplorerInteraction(), viewerClock: false }
   let interactiveTerminal = false
 
+  const isSideChatVisible = () => state.tab() === "overview" && state.sideChat().kind !== "closed"
+
   on("session.start", async ($, event, next) => {
     interactiveTerminal = event.isInteractive && event.surface === "terminal"
     if (!interactiveTerminal) {
@@ -243,7 +245,7 @@ export function register(on: On): void {
     if (!leftPreview.viewerClock && typeof $.clock?.every === "function") {
       try {
         const timer = $.clock.every(350, () => {
-          const canRead = () => !!state.pane() && !leftPreview.opening && state.sideChat().kind === "closed"
+          const canRead = () => !!state.pane() && !leftPreview.opening && !isSideChatVisible()
           return leftPreview.interaction.poll($, canRead).catch(() => {})
         })
         leftPreview.viewerClock = true
@@ -377,7 +379,7 @@ export function register(on: On): void {
     const explorerDetail = detail ? {
       ...detail,
       selectFileView: (kind: typeof detail.fileView.kind) => leftPreview.interaction.selectFileView(
-        $, detail.detail, kind, () => state.pane() === pane && state.sideChat().kind === "closed",
+        $, detail.detail, kind, () => state.pane() === pane && !isSideChatVisible(),
       ),
       close: () => leftPreview.interaction.clearDetail($),
     } : undefined

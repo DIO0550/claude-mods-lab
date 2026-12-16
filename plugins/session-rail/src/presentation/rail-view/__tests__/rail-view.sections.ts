@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { RailSummary } from "../../../domain/session-summary.ts"
-import { presentRail } from "../rail-view.ts"
+import { oneLine, presentRail } from "../rail-view.ts"
 
 const base: RailSummary = {
   scope: { id: "session-a", cwd: "/workspace/folder" },
@@ -55,4 +55,8 @@ test("作業先に改行が含まれていても表示上は 1 行にする", ()
     facts: [{ label: "作業先", value: "/workspace/folder�name" }],
     status: "Git 管理外",
   })
+})
+
+test("Unicode の改行や方向制御文字も 1 行に置き換える", () => {
+  assert.equal(oneLine("a\u2028b\u2029c\u202ed"), "a\ufffdb\ufffdc\ufffdd")
 })

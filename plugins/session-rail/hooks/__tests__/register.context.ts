@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
 import type { SessionContextBreakdown } from "claude-code"
-import { harness, textNodes } from "./support/rail-harness.ts"
+import { harness, nodes, textNodes } from "./support/rail-harness.ts"
 
 const TOGGLE = "session-rail-context-toggle"
 const MCP_GROUP = "session-rail-context-mcp-tools"
@@ -51,10 +51,14 @@ test("展開時だけ内訳を取得し、折りたたむと通常の使用量�
 
   await press(rail, TOGGLE, "inline")
   const dock = await rail.render("dock")
+  const barIndex = dock.findIndex((line) => line.includes("█"))
+  const toggleIndex = dock.indexOf("▾ 内訳を閉じる")
+  assert.ok(barIndex >= 0 && barIndex < toggleIndex)
   assert.ok(dock.includes("推計 30% · 24,000 / 80,000"))
   assert.ok(dock.includes("Messages  24,000 · 30%"))
   assert.ok(dock.includes("Reserve  8,000 · 10%"))
   assert.ok(dock.includes("遅延読み込み（使用量に含めない）"))
+  assert.equal(textNodes(await rail.renderTree("dock")).find(({ children }) => children?.[0] === "遅延読み込み（使用量に含めない）")?.weight, "semibold")
   assert.ok(dock.includes("Tool schemas  5,000"))
   assert.deepEqual(dock.filter((line) => ["使用", "予約", "空き"].includes(line)), ["使用", "予約", "空き"])
   assert.ok(!dock.some((line) => line.includes("200,000")))
@@ -112,10 +116,17 @@ test("返却された項目だけを展開でき、長い MCP 一覧を追加取
   assert.ok(!collapsedGroups.some((line) => line.includes("カスタムエージェント") || line.includes("tool-1")))
 
   await press(rail, MCP_GROUP)
+  const firstTree = await rail.renderTree("dock")
   const firstPage = await rail.render("dock")
   assert.ok(firstPage.includes("tool-12  10"))
   assert.ok(firstPage.includes("1–12 / 13件"))
   assert.ok(!firstPage.some((line) => line.includes("tool-13")))
+  assert.ok(nodes(firstTree).some((node) =>
+    node.marginLeft === 2 && textNodes(node).some(({ children }) => children?.[0] === "tool-1  10"),
+  ))
+  assert.ok(nodes(firstTree).some((node) =>
+    node.flexDirection === "row" && node.gap === 2 && nodes(node).some(({ key }) => key === `${MCP_GROUP}-next`),
+  ))
   await press(rail, `${MCP_GROUP}-next`)
   const secondPage = await rail.render("dock")
   assert.ok(secondPage.includes("tool-13  10（遅延）"))

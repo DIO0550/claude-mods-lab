@@ -56,9 +56,12 @@ test("タブを選んだときだけ取得し、行の展開で会話や入力�
   assert.deepEqual(cards.map(({ borderColor }) => borderColor), ["planMode", "subtle"])
   const agentLabels = cards.map((card) => nodes(card).find(({ type }) => type === "Button")?.label)
   assert.deepEqual(agentLabels, ["▾ レビュー係", "▸ Explore"])
-  const [expanded] = cards
-  assert.ok(expanded)
+  const [expanded, collapsed] = cards
+  assert.ok(expanded && collapsed)
   assert.equal(textNodes(expanded).find(({ children }) => children?.[0] === "● 実行中")?.color, "planMode")
+  assert.equal(textNodes(expanded).find(({ children }) => children?.[0] === "タスク 更新処理の確認")?.wrap, "wrap")
+  assert.equal(textNodes(expanded).find(({ children }) => children?.[0] === "進捗 差分を比較しています")?.wrap, "wrap")
+  assert.equal(textNodes(collapsed).find(({ children }) => children?.[0] === "タスク 更新処理の確認")?.wrap, "truncate-middle")
   assert.ok(!nodes(await rail.renderTree("inline")).some(({ borderStyle }) => borderStyle))
 
   await press(rail, OVERVIEW)

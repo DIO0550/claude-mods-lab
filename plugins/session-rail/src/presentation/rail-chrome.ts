@@ -32,23 +32,27 @@ const TAB_ROW_COLUMNS = 42
 const GRID_FIRST_COLUMN = 10
 const TAB_GRID_COLUMNS = GRID_FIRST_COLUMN + 18
 
+export function renderTabLabel(
+  { Text }: Pick<TerminalElements, "Text">,
+  label: string,
+  selected: boolean,
+) {
+  if (!selected) {
+    return ` ${label} `
+  }
+  return Text({
+    backgroundColor: "claude",
+    color: "#171717",
+    weight: "semibold",
+    children: [" ", Text({ underline: true, children: [label] }), " "],
+  })
+}
+
 export function renderRailTabs(
   { Box, Button, Text }: TerminalElements,
   columns: number,
   { active, select }: { active: RailTab; select(tab: RailTab): void },
 ) {
-  function tabLabel(label: string, selected: boolean) {
-    if (!selected) {
-      return ` ${label} `
-    }
-    return Text({
-      backgroundColor: "claude",
-      color: "#171717",
-      weight: "semibold",
-      children: [" ", Text({ underline: true, children: [label] }), " "],
-    })
-  }
-
   function tab(id: RailTab) {
     const label = TABS[id]
     const selected = active === id
@@ -57,7 +61,7 @@ export function renderRailTabs(
       label,
       plain: true,
       dimColor: !selected,
-      children: [tabLabel(label, selected)],
+      children: [renderTabLabel({ Text }, label, selected)],
       onPress: () => select(id),
     })
   }

@@ -9,7 +9,7 @@ export function renderSideChat(
   snapshot: Exclude<SideChatSnapshot, { kind: "closed" }>,
   dispatch: (action: SideChatAction) => void,
 ) {
-  const heading = Text({ bold: true, children: [SIDE_CHAT_LABEL] })
+  const heading = Text({ weight: "semibold", children: [SIDE_CHAT_LABEL] })
   if (snapshot.kind === "sending") {
     return Box({ flexDirection: "column", children: [
       heading,
@@ -35,6 +35,6 @@ export function renderSideChat(
       plain: true,
       onPress: () => dispatch({ kind: "cancel", editor }),
     }),
-    ...(snapshot.sendFailed ? [Text({ children: ["送信できません。再試行するか、本編で /btw 質問 を実行してください。"] })] : []),
+    ...(snapshot.sendFailed ? [Text({ color: "error", children: ["送信できません。再試行するか、本編で /btw 質問 を実行してください。"] })] : []),
   ] })
 }

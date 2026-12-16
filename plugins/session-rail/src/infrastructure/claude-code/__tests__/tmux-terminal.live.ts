@@ -132,6 +132,10 @@ test("実 tmux で探索を直接開き、選択・更新・終了ができる",
   assert.deepEqual(second, { revision: 10, row: 1, sequence: 2 })
   assert.ok(panes().includes(`${origin} 31 110 1`))
 
+  tmux("send-keys", "-t", viewer, "C-q")
+  await setTimeout(100)
+  assert.equal(panes().length, 2)
+
   tmux("send-keys", "-t", viewer, "q")
   await waitFor("q で左ペインが閉じなかった", () => panes().length === 1 ? true : undefined)
   assert.deepEqual(panes(), [`${origin} 0 141 1`])

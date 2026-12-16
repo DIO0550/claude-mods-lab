@@ -10,9 +10,12 @@ const LINE_LIMIT = 40
 const TEXT_LIMIT = 8192
 
 function part({ text, truncated }: Input): DiffPart {
-  const lines = text.slice(0, TEXT_LIMIT).replace(/\r?\n$/, "").split("\n")
+  if (!text) {
+    return { lines: [], truncated }
+  }
+  const lines = text.slice(0, TEXT_LIMIT).replace(/(?:\r\n|\n|\r)$/, "").split(/\r\n|\n|\r/)
   return {
-    lines: text ? lines.slice(0, LINE_LIMIT) : [],
+    lines: lines.slice(0, LINE_LIMIT),
     truncated: truncated || text.length > TEXT_LIMIT || lines.length > LINE_LIMIT,
   }
 }

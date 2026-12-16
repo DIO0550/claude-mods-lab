@@ -28,7 +28,7 @@ function shortPath(path: string): string {
 }
 
 export function oneLine(value: string): string {
-  return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "�")
+  return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "�")
 }
 
 function section<Detail>(label: string, compact: string, detail: Detail): Section<Detail> {

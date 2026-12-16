@@ -36,7 +36,7 @@ function command(args) {
 }
 
 function draw() {
-  stdout.write(drawFrame(frame, selected, stdout.columns || 30, stdout.rows || 24, editor?.query))
+  stdout.write("\x1b[?25l" + drawFrame(frame, selected, stdout.columns || 30, stdout.rows || 24, editor?.query))
 }
 
 function shortcut(kind, extra = {}) {
@@ -65,7 +65,11 @@ function syncQuery() {
 }
 
 function finishSearch() {
-  if (!editor || !frame.selectable.includes(selected)) {
+  if (!editor) {
+    return
+  }
+  editor.open = false
+  if (!frame.selectable.includes(selected)) {
     return
   }
   editor = undefined
@@ -121,6 +125,7 @@ function watch() {
 
 process.once("exit", () => {
   watcher?.kill()
+  stdout.write("\x1b[?25h")
   stdin.setRawMode(false)
 })
 process.once("SIGHUP", () => process.exit(0))
@@ -131,7 +136,7 @@ stdin.on("keypress", (value, key) => {
   if (!key) {
     return
   }
-  if ((!editor && key.name === "q") || (key.ctrl && key.name === "c")) {
+  if ((!editor && !key.ctrl && !key.meta && key.name === "q") || (key.ctrl && key.name === "c")) {
     process.exit(0)
   }
   if (!frame.revision) {

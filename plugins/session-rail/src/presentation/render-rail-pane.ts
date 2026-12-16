@@ -71,39 +71,65 @@ function renderContextCategories(
   ))
 }
 
+const MAX_LINK_HREF_LENGTH = 2048
+
+function renderContextBar({ Box, Text }: TerminalElements, bar: ContextView["bar"]) {
+  return Box({ flexDirection: "row", children: bar.map(({ kind, cells }) =>
+    Text({ color: CATEGORY_COLORS[kind], children: ["█".repeat(cells)] }),
+  ) })
+}
+
 function renderContextDetails(
-  { Box, Text, Button }: TerminalElements,
+  ui: TerminalElements,
   view: ContextView,
   dispatch: ContextControls["dispatch"],
   categories: TerminalNode[],
+  grouped: boolean,
 ): TerminalNode[] {
+  const { Box, Text, Button } = ui
   const rows: TerminalNode[] = []
-  if (view.bar.length > 0) {
-    rows.push(Box({ flexDirection: "row", children: view.bar.map(({ kind, cells }) =>
-      Text({ color: CATEGORY_COLORS[kind], children: ["█".repeat(cells)] }),
-    ) }))
+  if (!grouped && view.bar.length > 0) {
+    rows.push(renderContextBar(ui, view.bar))
   }
   rows.push(...categories)
   if (view.deferred.length > 0) {
-    rows.push(Text({ weight: "bold", wrap: "truncate-end", children: ["遅延読み込み（使用量に含めない）"] }))
-    for (const text of view.deferred) {
-      rows.push(Text({ color: CATEGORY_COLORS.deferred, wrap: "truncate-middle", children: [text] }))
+    const deferredRows = [
+      Text({ weight: "semibold", wrap: "truncate-end", children: ["遅延読み込み（使用量に含めない）"] }),
+      ...view.deferred.map((text) => Text({ color: CATEGORY_COLORS.deferred, wrap: "truncate-middle", children: [text] })),
+    ]
+    if (grouped) {
+      rows.push(Box({ flexDirection: "column", marginTop: 1, children: deferredRows }))
+    } else {
+      rows.push(...deferredRows)
     }
   }
+  const groupRows: TerminalNode[] = []
   for (const group of view.groups) {
     const key = `session-rail-context-${group.kind}`
-    rows.push(Button({ key, label: group.label, plain: true, onPress: () => dispatch({ kind: "toggle-group", group: group.kind }) }))
-    for (const text of group.lines) {
-      rows.push(Text({ wrap: "truncate-middle", children: [text] }))
-    }
+    groupRows.push(Button({ key, label: group.label, plain: true, onPress: () => dispatch({ kind: "toggle-group", group: group.kind }) }))
+    const detailRows: TerminalNode[] = group.lines.map((text) => Text({ wrap: "truncate-middle", children: [text] }))
     if (group.range) {
-      rows.push(Text({ dimColor: true, children: [group.range] }))
+      detailRows.push(Text({ dimColor: true, children: [group.range] }))
     }
+    const pageButtons: TerminalNode[] = []
     if (group.hasPrevious) {
-      rows.push(Button({ key: `${key}-prev`, label: "‹ 前の項目", plain: true, onPress: () => dispatch({ kind: "page-group", group: group.kind, direction: -1 }) }))
+      pageButtons.push(Button({ key: `${key}-prev`, label: "‹ 前の項目", plain: true, dimColor: true, onPress: () => dispatch({ kind: "page-group", group: group.kind, direction: -1 }) }))
     }
     if (group.hasNext) {
-      rows.push(Button({ key: `${key}-next`, label: "次の項目 ›", plain: true, onPress: () => dispatch({ kind: "page-group", group: group.kind, direction: 1 }) }))
+      pageButtons.push(Button({ key: `${key}-next`, label: "次の項目 ›", plain: true, dimColor: true, onPress: () => dispatch({ kind: "page-group", group: group.kind, direction: 1 }) }))
+    }
+    if (pageButtons.length > 0) {
+      detailRows.push(Box({ flexDirection: "row", gap: 2, children: pageButtons }))
+    }
+    if (detailRows.length > 0) {
+      groupRows.push(Box({ flexDirection: "column", marginLeft: 2, children: detailRows }))
+    }
+  }
+  if (groupRows.length > 0) {
+    if (grouped) {
+      rows.push(Box({ flexDirection: "column", marginTop: 1, children: groupRows }))
+    } else {
+      rows.push(...groupRows)
     }
   }
   return rows
@@ -134,7 +160,7 @@ function renderContextControls(
     rows.push(Text({ children: ["内訳を取得できません · /context で確認"] }))
   }
   if (view) {
-    rows.push(...renderContextDetails(ui, view, dispatch, renderContextCategories(ui, view.categories, grouped)))
+    rows.push(...renderContextDetails(ui, view, dispatch, renderContextCategories(ui, view.categories, grouped), grouped))
   }
   return rows
 }
@@ -152,33 +178,47 @@ function renderPullRequestRows(
     return [Text({ dimColor: true, wrap: "truncate-end", children: ["このブランチにPRはありません"] })]
   }
   if (pullRequest.kind === "unavailable") {
-    return [Text({ dimColor: true, children: ["PR を取得できません"] })]
+    return [Text({ dimColor: true, wrap: "truncate-end", children: ["PR を取得できません"] })]
   }
   if (pullRequest.kind !== "found") {
     return []
   }
   const view = presentPullRequest(pullRequest.request)
-  const id = Text({ color: "suggestion", weight: "semibold", underline: true, children: [view.id] })
+  const hasLink = view.url.length <= MAX_LINK_HREF_LENGTH
+  const id = Text({ color: "suggestion", weight: "semibold", underline: hasLink, children: [view.id] })
   // 非対応端末が補う URL は次の行に折り返し、番号の行だけを表示する。
-  const number = Box({ width: view.id.length, height: 1, flexShrink: 0, overflow: "hidden", children: [
+  const number = hasLink ? Box({ width: view.id.length, height: 1, flexShrink: 0, overflow: "hidden", children: [
     Text({ wrap: "wrap", children: [Link({ href: view.url, children: [id] })] }),
-  ] })
+  ] }) : Box({ flexShrink: 0, children: [id] })
   const checks = Text({ color: view.checks.color, children: [view.checks.label] })
   const stats = diffRuns(ui, view.lineDiff)
   if (placement === "inline") {
     return [Box({ flexDirection: "row", gap: 1, children: [
       number,
-      Text({ wrap: "truncate-end", children: ["· ", ...stats, " · ", checks] }),
+      Box({ flexShrink: 1, minWidth: 0, children: [
+        Text({ wrap: "truncate-end", children: ["· ", ...stats, " · ", checks] }),
+      ] }),
     ] })]
   }
   const phase = Text({ color: view.phase.color, children: [view.phase.label] })
+  const prDiff = Text({ wrap: "truncate-end", children: ["PR差分 ", ...stats] })
+  const header = columns < 22
+    ? [number, phase]
+    : [Box({ flexDirection: "row", gap: 1, justifyContent: "space-between", children: [
+      number,
+      Box({ flexShrink: 0, children: [phase] }),
+    ] })]
+  const footer = columns < 34
+    ? [prDiff, checks]
+    : [Box({ flexDirection: "row", gap: 1, justifyContent: "space-between", children: [
+      Box({ flexShrink: 1, minWidth: 0, children: [prDiff] }),
+      Box({ flexShrink: 0, children: [checks] }),
+    ] })]
   return [
     renderRailRule(ui, columns),
-    Box({ flexDirection: "row", gap: 1, justifyContent: "space-between", children: [number, phase] }),
+    ...header,
     Text({ wrap: "truncate-end", children: [view.title] }),
-    Box({ flexDirection: "row", gap: 1, justifyContent: "space-between", children: [
-      Text({ wrap: "truncate-end", children: ["PR差分 ", ...stats] }), checks,
-    ] }),
+    ...footer,
   ]
 }
 
@@ -213,8 +253,14 @@ function renderContextSummary({ Box, Text }: TerminalElements, context: ContextD
   const used = Math.max(0, Math.min(width, Math.round(width * context.percent / 100)))
   const percent = Text({ color: SECTION_COLORS.context, weight: "semibold", children: [`${context.percent}%`] })
   const tokens = Text({ dimColor: true, wrap: "truncate-end", children: [context.tokens] })
+  const summaryRow = columns >= 32
+    ? Box({ flexDirection: "row", gap: 1, justifyContent: "space-between", children: [
+      Box({ flexShrink: 0, children: [percent] }),
+      Box({ flexShrink: 1, minWidth: 0, children: [tokens] }),
+    ] })
+    : Box({ flexDirection: "column", children: [percent, tokens] })
   return [
-    Box({ flexDirection: columns >= 32 ? "row" : "column", justifyContent: "space-between", children: [percent, tokens] }),
+    summaryRow,
     Box({ flexDirection: "row", children: [
       ...(used > 0 ? [Text({ color: CATEGORY_COLORS.used, children: ["━".repeat(used)] })] : []),
       ...(used < width ? [Text({ color: "subtle", children: ["━".repeat(width - used)] })] : []),
@@ -254,7 +300,10 @@ function renderLocalDiff(
   if (columns < 32) {
     return [title, stats]
   }
-  return [Box({ flexDirection: "row", gap: 1, justifyContent: "space-between", children: [title, stats] })]
+  return [Box({ flexDirection: "row", gap: 1, justifyContent: "space-between", children: [
+    Box({ flexShrink: 0, children: [title] }),
+    Box({ flexShrink: 1, minWidth: 0, children: [stats] }),
+  ] })]
 }
 
 function renderOverview(
@@ -318,7 +367,10 @@ function renderOverview(
   }
 
   const contextSummary = view
-    ? [Text({ color: SECTION_COLORS.context, wrap: "truncate-end", children: [view.compactOverview] })]
+    ? [
+      Text({ color: SECTION_COLORS.context, wrap: "truncate-end", children: [view.compactOverview] }),
+      ...(view.bar.length > 0 ? [renderContextBar(ui, view.bar)] : []),
+    ]
     : renderContextSummary(ui, context.detail, bodyColumns)
   const changesSummary = [...diffRows, Text({ dimColor: true, wrap: "truncate-end", children: [changes.detail.summary] })]
   if (changes.detail.note) {
@@ -341,8 +393,12 @@ function renderOverview(
   ] })
 }
 
+function isSideChatVisible(controls?: RailControls) {
+  return (controls?.tabs.active ?? "overview") === "overview" && (controls?.sideChat?.snapshot.kind ?? "closed") !== "closed"
+}
+
 function renderTabBody(ui: TerminalElements, layout: PaneLayout, snapshot: RailSnapshot, controls?: RailControls) {
-  if (controls?.explorerDetail && (controls.sideChat?.snapshot.kind ?? "closed") === "closed") {
+  if (controls?.explorerDetail && !isSideChatVisible(controls)) {
     return renderExplorerDetail(ui, controls.explorerDetail, layout)
   }
   const tabs = controls?.tabs
@@ -363,7 +419,7 @@ export function renderRailPane(ui: TerminalElements, layout: PaneLayout, snapsho
   const paddingX = layout.columns >= 20 ? 1 : 0
   const content = { ...layout, columns: Math.max(0, layout.columns - paddingX * 2) }
   const dock = layout.placement === "dock"
-  const showingOverview = !controls?.explorerDetail && (controls?.tabs.active ?? "overview") === "overview" && (controls?.sideChat?.snapshot.kind ?? "closed") === "closed"
+  const showingOverview = !controls?.explorerDetail && (controls?.tabs.active ?? "overview") === "overview" && !isSideChatVisible(controls)
   const rows: TerminalNode[] = []
   if (dock) {
     rows.push(Box({ paddingX, marginBottom: 1, children: [Text({ weight: "semibold", children: ["セッション"] })] }))
